@@ -41,6 +41,8 @@ class Config:
     mpv_args: tuple[str, ...] = ()
     theme: str = "monokai-pro"  # a built-in, one of yours (~/.config/tamp/themes/*.toml), or "auto"
     check_updates: bool = True  # ask GitHub, at most daily, whether there's a newer release
+    # while it runs, Plexamp and other tamps can control this one from anywhere, through plex.tv
+    remote_control: bool = True
 
     @property
     def signed_in(self) -> bool:

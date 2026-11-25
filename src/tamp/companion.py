@@ -2,9 +2,9 @@
 
 This is the protocol Plexamp's own "play on" uses between devices on a LAN. Targets: Plexamp
 desktop (with Remote Control enabled in its settings), Plexamp headless / Caldera, Android,
-and an iPhone while Plexamp is alive on the same Wi-Fi. Away from home there's no third-party
-route (Plexamp relays that through its own cloud), so tamp falls back to following the
-player through the server's sessions.
+and an iPhone while Plexamp is alive on the same Wi-Fi. Off that network, Relay sends the
+same commands through plex.tv, which hands them to the player over Plex's cloud, as Plexamp
+does; what the player plays then comes from the server's sessions.
 
 Every request carries the headers the protocol requires and an increasing commandID.
 Blocking; call from a thread."""
@@ -20,6 +20,7 @@ from xml.etree import ElementTree
 import requests
 
 from tamp import PRODUCT
+from tamp.plex import PLEX_TV
 from tamp.plex import headers as plex_headers
 
 TIMEOUT = 4
@@ -76,18 +77,27 @@ class Companion:
                 params={**params, "commandID": command_id},
                 headers=self._headers(),
                 timeout=self.timeout,
+                allow_redirects=False,  # a redirect would carry the token header to another host
             )
         except requests.RequestException as e:
             raise PlayerError(f"no answer from {self.host} ({type(e).__name__})") from None
-        if not r.ok:
-            raise Refused(f"{self.host} refused {path.rsplit('/', 1)[-1]} (HTTP {r.status_code})")
+        if not 200 <= r.status_code < 300:  # a redirect isn't followed, so it isn't success either
+            raise self._refusal(path.rsplit("/", 1)[-1], r.status_code)
         return r
+
+    def _refusal(self, command: str, status: int) -> PlayerError:
+        return Refused(f"{self.host} refused {command} (HTTP {status})")
 
     # ── who's there ──
     def identity(self) -> str | None:
         """The player's machineIdentifier, or None if nothing answers like a Plex player."""
         try:
-            r = self._session.get(self.base_url + "/resources", headers=self._headers(), timeout=self.timeout)
+            r = self._session.get(
+                self.base_url + "/resources",
+                headers=self._headers(),
+                timeout=self.timeout,
+                allow_redirects=False,
+            )
             player = ElementTree.fromstring(r.content).find("Player")
         except (requests.RequestException, ElementTree.ParseError):
             return None
@@ -99,13 +109,7 @@ class Companion:
         the server itself (Plexamp's preferred way). Only a player that answers that it can't
         (an HTTP error) gets the older playMedia: after a timeout the queue may well have
         arrived, and a second one would replace it."""
-        location = urlparse(server._baseurl)
-        where = {
-            "machineIdentifier": server.machineIdentifier,
-            "protocol": location.scheme,
-            "address": location.hostname,
-            "port": location.port or (443 if location.scheme == "https" else 32400),
-        }
+        where = self._server_location(server)
         uri = f"server://{server.machineIdentifier}/com.plexapp.plugins.library/library/metadata/{','.join(rating_keys)}"
         try:
             self._get(
@@ -119,6 +123,19 @@ class Companion:
             return
         except Refused:
             pass  # an older player (a TV, say): give it a play queue made on the server
+        self._play_media(server, rating_keys, start_key, shuffle, where)
+
+    @staticmethod
+    def _server_location(server) -> dict[str, object]:
+        location = urlparse(server._baseurl)
+        return {
+            "machineIdentifier": server.machineIdentifier,
+            "protocol": location.scheme,
+            "address": location.hostname,
+            "port": location.port or (443 if location.scheme == "https" else 32400),
+        }
+
+    def _play_media(self, server, rating_keys: list[str], start_key: str, shuffle: bool, where: dict) -> None:
         from plexapi.playqueue import PlayQueue
 
         items = server.fetchItems([int(k) for k in rating_keys])
@@ -170,3 +187,56 @@ class Companion:
                 play_queue_version=int(t.get("playQueueVersion") or 0),
             )
         return None
+
+
+class Relay(Companion):
+    """The same commands for a player that isn't on this network: tamp asks plex.tv, which hands
+    each one to the player over Plex's cloud (pubsub.plex.tv), the way Plexamp reaches a player
+    elsewhere. Works wherever both can reach plex.tv, an SSH session at work included.
+
+    Only plex.tv answers, saying whether it handed the command on: no timeline comes back, so
+    what the player plays is read from the server's sessions. The token goes to plex.tv alone."""
+
+    def __init__(
+        self,
+        target_id: str,
+        client_id: str,
+        token: str,
+        creates_queues: bool = True,
+        base_url: str = PLEX_TV,
+        timeout: float = TIMEOUT,
+    ) -> None:
+        super().__init__(base_url, target_id, client_id, token, timeout)
+        self.host = "plex.tv"
+        self.creates_queues = creates_queues  # Plexamp does; a TV wants a server-made queue
+
+    def _headers(self) -> dict[str, str]:
+        # the full name, "tamp (Linux)": the player says who started the music
+        return {
+            **super()._headers(),
+            "X-Plex-Device-Name": plex_headers(self.client_id)["X-Plex-Device-Name"],
+        }
+
+    def _refusal(self, command: str, status: int) -> PlayerError:
+        # no device name here: the Player puts the one it may show in front
+        if status == 400:
+            return PlayerError("not connected to Plex right now (is the app open on it?)")
+        if status == 404:
+            return PlayerError("plex.tv doesn't know this player")
+        if status in (401, 403):
+            return PlayerError("plex.tv turned the command down (signed out?)")
+        return PlayerError(f"plex.tv couldn't pass on {command} (HTTP {status})")
+
+    def identity(self) -> str | None:
+        return None
+
+    def timeline(self, wait: bool = False) -> Timeline | None:
+        return None
+
+    def play_queue(self, server, rating_keys: list[str], start_key: str, shuffle: bool = False) -> None:
+        """A relayed command can't be refused back to us, so pick by player: Plexamp builds the
+        queue itself; anything else is handed one made on the server."""
+        if self.creates_queues:
+            super().play_queue(server, rating_keys, start_key, shuffle)
+        else:
+            self._play_media(server, rating_keys, start_key, shuffle, self._server_location(server))

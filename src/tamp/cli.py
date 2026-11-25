@@ -22,7 +22,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"tamp {__version__}")
     parser.add_argument("--demo", action="store_true", help="an offline demo library (no Plex needed)")
     parser.add_argument(
-        "--private", action="store_true", help="report nothing to Plex: no history, no play counts"
+        "--private",
+        action="store_true",
+        help="report nothing to Plex: no history, no play counts, no remote control of this tamp",
     )
     parser.add_argument(
         "--hide-names", action="store_true", help="keep account, server and device names off screen"

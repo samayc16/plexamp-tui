@@ -12,7 +12,7 @@ from textual import work
 from textual.app import App
 from textual.notifications import SeverityLevel
 
-from tamp import art, config, plex
+from tamp import art, config, plex, remote
 from tamp.background import DaemonExecutor
 from tamp.demo import DemoLibrary
 from tamp.errors import describe, redact
@@ -49,6 +49,7 @@ class TampApp(Updates, App):
         self.player: Player | None = None
         self.local: LocalOutput | None = None
         self.server = None
+        self.listener: remote.Listener | None = None  # commands from Plexamp / other tamps
         self.current_lyrics: Lyrics | None = None
         self.loudness = self.cfg.loudness_leveling
         self.device_name = THIS_DEVICE.name
@@ -206,10 +207,47 @@ class TampApp(Updates, App):
             self.notify(
                 f"{e}: you can still browse and control other players (o)", severity="warning", timeout=10
             )
+        else:  # this tamp plays: other devices may control it (one listener per install)
+            self._tasks.spawn(self.serve_remotes())
         self._dirty = True
         self.set_interval(0.25, self._tick)
         if not self.demo and self.cfg.device_id != THIS_DEVICE.id:
             await self.switch_output(self.cfg.device_id, quiet=True)
+
+    async def serve_remotes(self) -> None:
+        """Be a player that Plexamp and other tamps can control through plex.tv, from anywhere,
+        unless remote_control is off in the config (then say so to plex.tv, once)."""
+        cfg = self.cfg
+        if self.demo or self.private or self.server is None or self.player is None:
+            return
+        plex.advertise(remote.PLAYER if cfg.remote_control else plex.CONTROLLER)  # before any lookup
+        try:
+            await asyncio.to_thread(remote.register, cfg.client_id, cfg.user_token, cfg.remote_control)
+            if not cfg.remote_control:
+                return
+            user_id = await asyncio.to_thread(lambda: plex.account(cfg.user_token).id)
+        except Exception as e:
+            if cfg.remote_control:
+                self.notify(f"other devices can't control tamp this time: {describe(e)}", severity="warning")
+            return
+        control = remote.RemoteControl(
+            self.player, self.library, self.server, self.notify, show_sender=not self.hide_names
+        )
+        self._tasks.spawn(control.serve())
+        loop = asyncio.get_running_loop()
+
+        def deliver(command: remote.Command) -> None:  # on the listener's thread
+            with contextlib.suppress(RuntimeError):  # quitting: the loop is gone
+                loop.call_soon_threadsafe(control.receive, command)
+
+        def on_error(message: str) -> None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(lambda: self.notify(message, severity="warning"))
+
+        self.listener = remote.Listener(
+            f"{remote.PUBSUB}/{user_id}/{cfg.client_id}", cfg.user_token, deliver, on_error
+        )
+        self.listener.start()
 
     async def connect_plex(self) -> PlexLibrary:
         cfg = self.cfg
@@ -536,6 +574,8 @@ class TampApp(Updates, App):
         if self.local and self.player and self.player.output is not self.local:
             with contextlib.suppress(Exception):
                 await self.local.close()
+        if self.listener:  # after mpv: the music stops first, whatever happens here
+            self.listener.stop()
 
 
 __all__ = ["RemoteOutput", "TampApp"]

@@ -15,7 +15,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from typing import Any, Protocol
 
-from tamp.companion import Timeline
+from tamp.companion import Relay, Timeline
 from tamp.errors import describe
 from tamp.library import QUICK_TIMEOUT, Library, with_timeout
 from tamp.models import THIS_DEVICE, Device, Playback, Stream, Track
@@ -461,6 +461,13 @@ class RemoteOutput:
         companion = self._require()
         if queue.track is None:
             return
+        if isinstance(companion, Relay):  # its queue is unseen: skip within what tamp handed it
+            if queue.track.id not in self._handed:
+                await self.load(queue)
+                return
+            await asyncio.to_thread(companion.skip_to, queue.track.id)
+            self.queue = queue
+            return
         ours = bool(self._own_pq) and self.play_queue_id == self._own_pq
         if not self.play_queue_id or (ours and queue.track.id not in self._handed):
             await self.load(queue)  # nothing there, or past tamp's own window: hand over a new one
@@ -474,6 +481,10 @@ class RemoteOutput:
         so one already in the queue is added again. Read with own=0: never taken over."""
         companion = self._require()
         pq_id = self.play_queue_id
+        if isinstance(companion, Relay):  # no timeline through plex.tv: its queue is unknown
+            raise ReadOnly(
+                "That player is on another network: tamp can play something new there, but can't add to its queue"
+            )
         if not pq_id:
             raise ReadOnly(f"{self.device.name} has nothing queued to add to: play something first")
 
@@ -499,8 +510,11 @@ class RemoteOutput:
         await asyncio.to_thread(self._require().seek, max(0, position_ms))
 
     async def set_volume(self, volume: int) -> None:
+        companion = self._require()
+        if isinstance(companion, Relay):  # nothing says its volume: a step from a guess could blast
+            raise ReadOnly("That player is on another network, where tamp can't see its volume: set it there")
         volume = max(0, min(100, volume))
-        await asyncio.to_thread(self._require().set_parameters, volume=volume)
+        await asyncio.to_thread(companion.set_parameters, volume=volume)
         self.state = replace(self.state, volume=volume)
 
     async def set_repeat(self, mode: str) -> None:

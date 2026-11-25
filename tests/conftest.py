@@ -1,7 +1,7 @@
 """Every test runs against throwaway config, state and cache directories, set before tamp is
 imported (its paths are fixed at import). Nothing here may read your Plex sign-in or touch the
-queue and status of a tamp you have running. Nor may a test ask GitHub for releases or run uv:
-one that tries fails loudly instead."""
+queue and status of a tamp you have running. Nor may a test ask GitHub for releases, run uv,
+or register with plex.tv: one that tries fails loudly instead."""
 
 import atexit
 import os
@@ -24,4 +24,12 @@ def offline(monkeypatch):
         raise AssertionError("a test tried to reach GitHub")
 
     monkeypatch.setattr(update, "urlopen", no_network)
+
+    from tamp import remote
+
+    def no_plex_tv(*args, **kwargs):
+        raise AssertionError("a test tried to register with plex.tv or listen on its cloud")
+
+    monkeypatch.setattr(remote, "register", no_plex_tv)  # tests of these use the module's own
+    monkeypatch.setattr(remote.Listener, "start", no_plex_tv)
     monkeypatch.setattr(install, "uv_executable", lambda: None)  # tests that run "uv" bring a fake

@@ -19,7 +19,9 @@ I spend my working day in a terminal and like to stay in flow there. I usually l
 **Remote control** (`o`, "Play on")
 - Control Plexamp on your phone, desktop or headless box: play, pause, skip, seek, volume, and queue anything.
 - It shows that device's *real* queue, the one you started on the phone, and keeps the lyrics in time. You can add to that queue and jump around in it.
-- When a player can't be reached (your phone left the Wi-Fi), tamp still follows along: now playing, art and lyrics.
+- From anywhere, not just on the same Wi-Fi: your phone on cellular, or tamp in an SSH session at work. Commands go through plex.tv, the way Plexamp's own remote works away from home.
+- tamp is a player too: Plexamp on your phone, or tamp on another computer, can control it the same way.
+- When a player can't be controlled, tamp still follows along: now playing, art and lyrics.
 
 **Plays here too**
 - Gapless playback through [mpv](https://mpv.io), with loudness leveling from Plex's own sonic analysis (mpv 0.38 or newer).
@@ -134,11 +136,14 @@ Press `o` to choose where music plays. tamp finds players three ways: Plexamp on
 | **Plexamp on Android** | full while the app is running | same network |
 | **Plexamp on a Mac / PC** | full | same network, and *Remote Control* turned on in Plexamp's settings |
 | **Plexamp headless / Caldera** | full | same network |
-| **any of these, away from home** | follow: now playing, art and synced lyrics | nothing |
+| **any of these, on another network** | play, pause, skip, seek, and play something new | the app open on it (Plexamp on an iPhone is while it's playing) |
+| **tamp on another computer** | the same, from anywhere | tamp running there |
 
-**Follow mode:** when a player can't be reached, tamp still shows what it's playing. Every Plex player reports its playback to your server, so tamp reads that and keeps the lyrics in time. This covers your phone on cellular, or Plexamp asleep in the background.
+**Away from the player's network:** tamp sends each command to plex.tv, which hands it to the player over Plex's cloud. This is how Plexamp's own remote control reaches a device away from home. It works wherever both can reach plex.tv: your phone on cellular, an SSH session at work, no VPN or port forwarding. tamp uses it only when it can't reach the player directly, because directly the player answers back with its own queue. Through plex.tv nothing answers back, so what it plays comes from your server (as in follow mode). tamp can't see the player's queue or volume from there, so adding to its queue and changing its volume aren't available, and a jump past the tracks tamp handed it starts a new queue there.
 
-**Away from home:** Plexamp's own remote control works through a private Plex cloud relay that other apps can't use, so tamp only follows there.
+**Follow mode:** when a player can't be controlled, tamp still shows what it's playing. Every Plex player reports its playback to your server, so tamp reads that and keeps the lyrics in time.
+
+**Controlling this tamp from elsewhere:** while tamp runs, it's registered on plex.tv as a player and listens for commands the same way. So Plexamp on your phone, or tamp in a terminal on another machine, can play, pause, skip, seek and start music on it from anywhere, while it plays here (not while it's playing on another device itself). It accepts player commands only, and music from your own server only. A command can't point it at another address or hand it a token. Turn it off with `"remote_control": false` in the config, or for one session with `tamp --private`.
 
 **The player's queue:** tamp shows it as it is, adds to it (*Play next*, *Add to Up Next*) and jumps to any track in it without replacing it. Moving, removing or shuffling its tracks, clearing it and *Play last* aren't available on a remote player yet; tamp says so instead of changing only its own copy.
 
@@ -156,10 +161,11 @@ The colours you can set: `bg`, `panel`, `overlay`, `line`, `select`, `hover`, `f
 
 ## Configuration
 
-`~/.config/tamp/config.json` holds your sign-in and choices, and only you can read it. Besides the theme, three settings are worth knowing:
+`~/.config/tamp/config.json` holds your sign-in and choices, and only you can read it. Besides the theme, four settings are worth knowing:
 - `"mpv_args": ["--audio-device=coreaudio/AppleUSBAudioEngine:…"]`: extra mpv options for local playback, such as which audio device to use (`mpv --audio-device=help` lists them).
 - `"loudness_leveling": false`: turn leveling off (or press `v`).
 - `"check_updates": false`: never ask GitHub for a newer release (see [Updating](#updating)).
+- `"remote_control": false`: don't let other devices control this tamp (see [Remote control](#remote-control)).
 
 ## Use it from tmux
 
@@ -186,7 +192,6 @@ Ideas, roughly in order. Issues and PRs are very welcome.
 - **A Rust rewrite** (ratatui and mpv), now that the features have settled. This Python version is the proof of concept.
 - **More of Plexamp:** crossfade and sweet fades, DJ modes, a guest/party queue, an equalizer.
 - **Packaging:** Homebrew and the AUR.
-- **Control from anywhere:** remote control away from home, if a sanctioned way appears.
 
 ## How it works
 
@@ -194,7 +199,8 @@ Ideas, roughly in order. Issues and PRs are very welcome.
 |---|---|
 | `plex.py` | plex.tv sign-in (two PINs: browser link and plex.tv/link code), Home users, servers, player discovery |
 | `library.py` | browsing, hubs, search, radio, lyrics, art, ratings and play reports, via [python-plexapi](https://github.com/pushingkarmaorg/python-plexapi) |
-| `mpv.py`, `output.py` | local playback through one mpv over JSON IPC, whose playlist holds the current and next track (gapless); remote players through `companion.py`, with your server as the fallback |
+| `mpv.py`, `output.py` | local playback through one mpv over JSON IPC, whose playlist holds the current and next track (gapless); remote players through `companion.py` (directly, or through plex.tv's relay off their network), with your server as the fallback |
+| `remote.py` | this tamp as a player: registered on plex.tv, listening on Plex's cloud for commands, each one checked before it reaches the Player |
 | `player.py`, `queue.py` | the queue as an immutable value, transport, play reporting, the status file for tmux |
 | `ui/` | the [Textual](https://textual.textualize.io) app: browser, menus, now playing, full-screen player, themes, help |
 | `update.py`, `install.py` | the daily check for a newer release, and installing one with uv |

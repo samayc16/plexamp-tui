@@ -24,6 +24,8 @@ from tamp.models import Device
 
 PLEX_TV = "https://plex.tv"
 TIMEOUT = 10
+CONTROLLER = "controller"
+_provides = CONTROLLER  # what every request says tamp is: see advertise()
 
 
 def headers(client_id: str, token: str = "") -> dict[str, str]:
@@ -37,11 +39,20 @@ def headers(client_id: str, token: str = "") -> dict[str, str]:
         "X-Plex-Platform": system,
         "X-Plex-Device": system,
         "X-Plex-Device-Name": f"{PRODUCT} ({system})",
-        "X-Plex-Provides": "controller",
+        "X-Plex-Provides": _provides,
     }
     if token:
         h["X-Plex-Token"] = token
     return h
+
+
+def advertise(provides: str) -> None:
+    """Say what this tamp is ("controller", or a player's list) on every request from now on.
+    plex.tv rewrites a device's entry from account lookups (/api/v2/user, /users/account), not
+    only when it registers: a lookup saying "controller" would quietly undo the registration."""
+    global _provides
+    _provides = provides
+    plexapi.BASE_HEADERS["X-Plex-Provides"] = provides
 
 
 def configure_plexapi(client_id: str) -> None:
@@ -177,6 +188,7 @@ LOCAL_PREFIX = {4: 24, 6: 64}  # "the same network": a typical home LAN's prefix
 class PlayerInfo:
     device: Device
     urls: tuple[str, ...]  # where to reach its Companion API, most likely first
+    relay: bool = False  # plex.tv can hand it commands from anywhere (it "provides" pubsub-player)
 
 
 def players(token: str) -> list[PlayerInfo]:
@@ -188,7 +200,7 @@ def players(token: str) -> list[PlayerInfo]:
             continue
         urls = tuple(c.uri for c in sorted(r.connections, key=lambda c: (not c.local,)) if not c.relay)
         device = Device(id=r.clientIdentifier, name=r.name, product=r.product or "")
-        found.append(PlayerInfo(device, urls))
+        found.append(PlayerInfo(device, urls, relay="pubsub-player" in provides))
     return found
 
 
@@ -305,9 +317,14 @@ def list_players(client_id: str, token: str, server: PlexServer) -> list[Device]
 
 def output_for(device_id: str, client_id: str, token: str, server: PlexServer, library):
     """A RemoteOutput for a player: controllable if any address reaches its Companion API
-    (this machine, its plex.tv addresses, or the LAN broadcast), otherwise follow-only. An
-    address the broadcast reports counts as listed only if plex.tv lists that same IP for the
-    device: anything on the LAN can answer a broadcast in any device's name."""
+    (this machine, its plex.tv addresses, or the LAN broadcast), or through plex.tv's relay
+    when the player takes commands that way; otherwise follow-only. An address the broadcast
+    reports counts as listed only if plex.tv lists that same IP for the device: anything on
+    the LAN can answer a broadcast in any device's name.
+
+    Directly, on this network, is best: the player's own timeline comes back. Then the relay,
+    which plex.tv vouches for, ahead of an address that may not have the token."""
+    from tamp.companion import Relay
     from tamp.output import RemoteOutput
 
     info = next((p for p in players(token) if p.device.id == device_id), None)
@@ -317,6 +334,11 @@ def output_for(device_id: str, client_id: str, token: str, server: PlexServer, l
     lan = gdm_players().get(device_id)
     if lan is not None:
         routes += [(u, urlparse(u).hostname in listed_hosts) for u in lan.urls]
+    relay = bool(info and info.relay and token)
+    if relay:  # only an address that could be trusted beats the relay: skip asking the rest
+        routes = [
+            (u, listed) for u, listed in routes if listed and on_local_network(urlparse(u).hostname or "")
+        ]
     companion = None
     for url, listed in routes:
         found = _companion(url, device_id, client_id, token, listed)
@@ -325,4 +347,7 @@ def output_for(device_id: str, client_id: str, token: str, server: PlexServer, l
             break
         companion = companion or found  # reachable, but not trusted with the token: keep looking
     device = info.device if info else (lan.device if lan else Device(id=device_id, name="player"))
+    if relay and (companion is None or not companion.token):
+        creates_queues = device.product.startswith("Plexamp") or device.product == PRODUCT  # tamp too
+        companion = Relay(device_id, client_id, token, creates_queues=creates_queues)
     return RemoteOutput(device, server, library, companion)
