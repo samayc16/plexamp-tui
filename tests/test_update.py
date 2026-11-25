@@ -245,15 +245,18 @@ def test_the_command_for_each_kind_of_install() -> None:
         "install",
         "--upgrade",
         WHEEL_02,
+        "--no-build-package",
+        "pillow",
     ]
     assert install.command(install.Install(install.PIPX, prefix), release) == [
         "pipx",
         "install",
         "--force",
         WHEEL_02,
+        "--pip-args=--only-binary=pillow",
     ]
     pip = install.command(install.Install(install.PIP, prefix), release)
-    assert pip == [sys.executable, "-m", "pip", "install", "--upgrade", WHEEL_02]
+    assert pip == [sys.executable, "-m", "pip", "install", "--upgrade", WHEEL_02, "--only-binary", "pillow"]
 
 
 # ── running uv (a fake one) ──
@@ -283,7 +286,15 @@ def tool(tmp_path) -> install.Install:
 def test_uv_installs_into_the_tool_directory_tamp_runs_from(tmp_path, fake_uv) -> None:
     assert install.run(tool(tmp_path), Release("0.2.0")) == 0
     args = fake_uv.read_text().splitlines()
-    assert args == ["tool", "install", "--upgrade", WHEEL_02, f"UV_TOOL_DIR={tmp_path / 'tools'}"]
+    assert args == [
+        "tool",
+        "install",
+        "--upgrade",
+        WHEEL_02,
+        "--no-build-package",
+        "pillow",
+        f"UV_TOOL_DIR={tmp_path / 'tools'}",
+    ]
 
 
 async def test_installing_from_the_app_keeps_uv_off_the_screen(tmp_path, fake_uv, capfd, monkeypatch) -> None:

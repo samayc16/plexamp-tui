@@ -64,14 +64,28 @@ def _direct_url() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+# Pillow from a prebuilt wheel only, the newest there is for this system: building it needs a
+# C99 compiler and image libraries, and Pillow 13 has no wheel for old glibc (CentOS 7)
+WHEELS_ONLY = "pillow"
+
+
 def command(install: Install, release: Release) -> list[str]:
     """What installs `release` in place of this tamp. uv's form also installs fresh, does
     nothing new when it's already there, and rolls back to an older release."""
     if install.kind == PIPX:
-        return ["pipx", "install", "--force", release.source]
+        return ["pipx", "install", "--force", release.source, f"--pip-args=--only-binary={WHEELS_ONLY}"]
     if install.kind == PIP:
-        return [sys.executable, "-m", "pip", "install", "--upgrade", release.source]
-    return ["uv", "tool", "install", "--upgrade", release.source]
+        return [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            release.source,
+            "--only-binary",
+            WHEELS_ONLY,
+        ]
+    return ["uv", "tool", "install", "--upgrade", release.source, "--no-build-package", WHEELS_ONLY]
 
 
 def uv_executable() -> str | None:
