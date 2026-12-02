@@ -51,7 +51,7 @@ def test_a_mix_plays_its_tracks_not_its_artists() -> None:
     server = Server()
     tracks = PlexLibrary(server).playlist_tracks(Playlist(id=MIX, title="Some Mix", count=0))
     assert [t.id for t in tracks] == ["1", "2"]
-    assert server.fetched == [MIX + "&type=10"]
+    assert server.fetched == [MIX + "&type=10&sort=random"]  # shuffled, not album by album
 
 
 def test_a_station_plays_from_a_play_queue(monkeypatch) -> None:
