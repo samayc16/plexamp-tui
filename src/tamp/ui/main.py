@@ -17,10 +17,10 @@ from textual.widgets.option_list import Option
 
 from tamp import art
 from tamp.errors import describe
-from tamp.models import Track
+from tamp.models import Hub, Track
 from tamp.ui import fmt, pages
 from tamp.ui.browser import Browser, Entry, Page
-from tamp.ui.commands import Commands
+from tamp.ui.commands import Commands, guarded
 from tamp.ui.menus import HelpScreen
 from tamp.ui.nowplaying import LyricsView, NowPlaying, PlayerScreen
 
@@ -63,6 +63,7 @@ class MainScreen(Commands, Screen):
         Binding("v", "app.loudness", "leveling", show=False),
         Binding("T", "app.choose_theme", "theme", show=False),
         Binding("U", "app.install_update", "update", show=False),
+        Binding("ctrl+s", "rescan", "rescan", show=False),
         Binding("j", "cursor(1)", "down", show=False),
         Binding("k", "cursor(-1)", "up", show=False),
         Binding("g", "cursor_edge('top')", "top", show=False),
@@ -316,11 +317,44 @@ class MainScreen(Commands, Screen):
         app.store_home(hubs)
         if shown is None:
             self.push(pages.home(hubs), replace_all=True)
-        elif self.page is shown:  # still looking at it: swap in the fresh one, keep the cursor
+        else:
+            self.swap_home(shown, hubs)
+
+    def swap_home(self, shown: Page, hubs: list[Hub]) -> None:
+        if self.page is shown:  # still looking at it: swap in the fresh one, keep the cursor
             fresh = pages.home(hubs)
             fresh.highlighted = self.query_one("#browser", Browser).highlighted or 0
             self.pages[-1] = fresh
             self.render_page()
+
+    SCAN_POLL_S = 2.0
+    SCAN_START_S = 10.0  # a scan that hasn't shown up by then was too quick to see
+
+    def action_rescan(self) -> None:
+        if any(w.group == "rescan" and not w.is_finished for w in self.workers):
+            self.notify("already rescanning the library")
+            return
+        self.run_worker(self.rescan(), group="rescan")
+
+    @guarded
+    async def rescan(self) -> None:
+        """Have the server scan for new music; once it's done, show the new home page."""
+        lib = self.tamp.library
+        await asyncio.to_thread(lib.rescan)
+        self.notify("rescanning the library…")
+        loop = asyncio.get_running_loop()
+        deadline, seen = loop.time() + self.SCAN_START_S, False
+        while True:
+            scanning = await asyncio.to_thread(lib.scanning)
+            if not scanning and (seen or loop.time() >= deadline):
+                break
+            seen = seen or scanning
+            await asyncio.sleep(self.SCAN_POLL_S)
+        hubs = await asyncio.to_thread(lib.home)
+        self.tamp.store_home(hubs)
+        if self.page and self.page.kind == "home":
+            self.swap_home(self.page, hubs)
+        self.notify("library rescanned")
 
     async def load_more(self) -> None:
         page = self.page

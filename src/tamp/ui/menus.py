@@ -107,6 +107,7 @@ HELP: list[tuple[str, list[tuple[str, str]]]] = [
             ("o", "play on: this computer, Plexamp, your phone…"),
             ("z · v", "sleep timer · loudness leveling"),
             ("T", "theme: built-ins, your own, or auto (colours from the album art)"),
+            ("ctrl+s", "have the server rescan the library for new music"),
             ("U", "update tamp, once it says a new version is out"),
             ("?", "this help"),
             ("q", "quit"),
