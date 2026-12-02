@@ -450,8 +450,7 @@ class MainScreen(Commands, Screen):
         self.app.push_screen(HelpScreen())
 
     def action_full_player(self) -> None:
-        self.app.push_screen(PlayerScreen())
-        self.tamp.refresh_art()
+        self.app.push_screen(PlayerScreen())  # it asks for its art once it's laid out
 
     def action_lyrics(self) -> None:
         self.show_lyrics(not self.showing_lyrics)

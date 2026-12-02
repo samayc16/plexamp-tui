@@ -362,7 +362,7 @@ class TampApp(Updates, App):
             np = main.query_one(NowPlaying)
             rows = max(5, min((np.size.width - 4) // 2, np.size.height - 20))  # leave room for lyrics
             np.set_art(art.render(self._art, rows * 2, rows) if self._art else None)
-        if isinstance(self.screen, PlayerScreen):
+        if isinstance(self.screen, PlayerScreen) and self.screen.query("#fp-left"):  # composed yet?
             rows = self.screen.art_size()
             self.screen.set_art(art.render(self._art, rows * 2, rows) if self._art else None)
 
@@ -373,7 +373,7 @@ class TampApp(Updates, App):
         main = self._main()
         if main is not None:
             main.tick()
-        if isinstance(self.screen, PlayerScreen):
+        if isinstance(self.screen, PlayerScreen) and self.screen.query("#fp-left"):
             p = self.player
             self.screen.refresh_view(
                 p.state, p.queue, self.current_lyrics, self.device_name, p.sleep_at, self.loudness
