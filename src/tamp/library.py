@@ -297,8 +297,9 @@ class PlexLibrary:
     def playlist_tracks(self, playlist: Playlist) -> list[Track]:
         if playlist.id.startswith("/library/sections/"):
             # A mix ("Mixes For You") is a library filter, not a playlist: as is it lists artists.
+            # It only names albums, so tracks come back album by album unless sorted randomly.
             sep = "&" if "?" in playlist.id else "?"
-            items = self.server.fetchItems(f"{playlist.id}{sep}type=10")  # 10: tracks
+            items = self.server.fetchItems(f"{playlist.id}{sep}type=10&sort=random")  # 10: tracks
         else:
             items = self._obj(playlist.id).items()
         return [self._track(t) for t in items if t.type == "track"]
