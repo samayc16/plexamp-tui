@@ -8,8 +8,10 @@ import copy
 import hashlib
 import random
 from typing import Protocol
+from urllib.parse import quote
 from xml.etree import ElementTree
 
+from plexapi.playqueue import PlayQueue
 from plexapi.server import PlexServer
 
 from tamp import config, lrc
@@ -129,6 +131,10 @@ class PlexLibrary:
         )
 
     def _playlist(self, p, radio: bool = False) -> Playlist:
+        if not p.__dict__.get("ratingKey"):
+            # A mix or station from a hub. Reading a missing field would make plexapi reload it
+            # from its key, which the server answers with a 404 for stations.
+            p._autoReload = False
         self._items[str(p.ratingKey) if p.ratingKey else p.key] = p
         return Playlist(
             id=str(p.ratingKey) if p.ratingKey else p.key,
@@ -151,7 +157,7 @@ class PlexLibrary:
     def _obj(self, item_id: str):
         obj = self._items.get(item_id)
         if obj is None:
-            obj = self.server.fetchItem(int(item_id))
+            obj = self.server.fetchItem(item_id if item_id.startswith("/") else int(item_id))
             self._items[item_id] = obj
         return obj
 
@@ -289,7 +295,14 @@ class PlexLibrary:
         return [self._playlist(p) for p in self.server.playlists(playlistType="audio")]
 
     def playlist_tracks(self, playlist: Playlist) -> list[Track]:
-        return [self._track(t) for t in self._obj(playlist.id).items() if t.type == "track"]
+        if playlist.id.startswith("/library/sections/"):
+            # A mix ("Mixes For You") is a library filter, not a playlist: as is it lists artists.
+            # It only names albums, so tracks come back album by album unless sorted randomly.
+            sep = "&" if "?" in playlist.id else "?"
+            items = self.server.fetchItems(f"{playlist.id}{sep}type=10&sort=random")  # 10: tracks
+        else:
+            items = self._obj(playlist.id).items()
+        return [self._track(t) for t in items if t.type == "track"]
 
     def recently_added(self) -> list[Album]:
         return [self._album(a) for a in self.section.recentlyAddedAlbums(maxresults=60)]
@@ -318,8 +331,17 @@ class PlexLibrary:
         return [self._playlist(s, radio=True) for s in self.section.stations() or []]
 
     def station_tracks(self, station: Playlist) -> list[Track]:
-        obj = self._obj(station.id)
-        items = obj.items() if hasattr(obj, "items") else []
+        if "/stations/" in station.id:
+            # A library station (Library Radio, Time Travel Radio, ...) has no items of its own:
+            # the server deals its tracks into a play queue, as it does for Plexamp.
+            uri = f"server://{self.server.machineIdentifier}/com.plexapp.plugins.library{station.id}"
+            path = f"/playQueues?type=audio&uri={quote(uri, safe='')}&shuffle=0&repeat=0"
+            items = PlayQueue(
+                self.server, self.server.query(path, method=self.server._session.post), path
+            ).items
+        else:
+            obj = self._obj(station.id)
+            items = obj.items() if hasattr(obj, "items") else []
         return [self._track(t) for t in items if getattr(t, "type", "") == "track"]
 
     def artist_radio(self, artist: Artist) -> list[Track]:
