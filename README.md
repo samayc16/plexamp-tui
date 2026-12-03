@@ -49,6 +49,7 @@ I spend my working day in a terminal and like to stay in flow there. I usually l
 - Right-click (or `m`) any row for everything you can do with it.
 - Mouse throughout: click, double-click to play, drag the progress bar to seek, drag rows in the queue.
 - Vim keys, a searchable help screen (`?`), track info (`i`), a sleep timer (`z`) and liking (`f`).
+- New music on the server? `Ctrl+S` has it rescan the library, and Home refreshes once it has.
 - Sign in with a link (`o` opens it, `c` copies it), a QR code, or a code at plex.tv/link. Plex Home users with PINs work.
 - `tamp status` for your tmux bar.
 
