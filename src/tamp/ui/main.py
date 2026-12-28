@@ -477,13 +477,13 @@ class MainScreen(Commands, Screen):
         """Redraw what moves: progress, lyrics."""
         np = self.query_one(NowPlaying)
         app = self.tamp
-        np.state, np.queue, np.lyrics = app.player.state, app.player.queue, app.current_lyrics
+        np.state, np.queue, np.lyrics = app.player.live, app.player.queue, app.current_lyrics
         np.device, np.sleep_at, np.loudness = app.device_name, app.player.sleep_at, app.loudness
         np.refresh_view()
         if self.showing_lyrics:
-            track = app.player.state.track
+            track = np.state.track
             title = f"{track.title} · {track.artist}" if track else ""
-            self.query_one(LyricsView).show(app.current_lyrics, app.player.state.position_ms, title)
+            self.query_one(LyricsView).show(app.current_lyrics, np.state.position_ms, title)
 
     def replace_track(self, track: Track) -> None:
         """Show a track's new details (liked) wherever it's listed."""

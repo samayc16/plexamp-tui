@@ -33,6 +33,7 @@ from tamp.ui.updates import Updates
 
 CLI_COMMANDS = {"toggle", "next", "prev", "stop"}
 VOLUME_LEVELS = tuple(range(10, 101, 10))
+WORD_TICK_S = 0.05  # how late a word may light up; nothing is redrawn until one does
 
 
 class TampApp(Updates, App):
@@ -52,6 +53,7 @@ class TampApp(Updates, App):
         self.server = None
         self.listener: remote.Listener | None = None  # commands from Plexamp / other tamps
         self.current_lyrics: Lyrics | None = None
+        self._spot = (-1, -1)  # the lyric line and word last drawn
         self.loudness = self.cfg.loudness_leveling
         self.device_name = THIS_DEVICE.name
         self._dirty = False
@@ -212,6 +214,7 @@ class TampApp(Updates, App):
             self._tasks.spawn(self.serve_remotes())
         self._dirty = True
         self.set_interval(0.25, self._tick)
+        self.set_interval(WORD_TICK_S, self._follow_words)
         if not self.demo and self.cfg.device_id != THIS_DEVICE.id:
             await self.switch_output(self.cfg.device_id, quiet=True)
 
@@ -415,8 +418,18 @@ class TampApp(Updates, App):
         if isinstance(self.screen, PlayerScreen):
             p = self.player
             self.screen.refresh_view(
-                p.state, p.queue, self.current_lyrics, self.device_name, p.sleep_at, self.loudness
+                p.live, p.queue, self.current_lyrics, self.device_name, p.sleep_at, self.loudness
             )
+
+    def _follow_words(self) -> None:
+        """Redraw as soon as another word is sung: the regular tick is slower than most words."""
+        lyrics = self.current_lyrics
+        if self.player is None or self.player.state.paused or lyrics is None or not lyrics.worded:
+            return
+        spot = lyrics.spot_at(self.player.live.position_ms)
+        if spot != self._spot:
+            self._spot = spot
+            self._tick()
 
     # ── transport (shared by the main screen and the full-screen player) ──
     @guarded

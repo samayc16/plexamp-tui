@@ -350,16 +350,34 @@ class PlexLibrary:
         return Stream(url=url, headers=headers, gain_db=float(gain) if gain is not None else None)
 
     def lyrics(self, track: Track) -> lrc.Lyrics | None:
+        """The best of the track's lyrics: timed by word, else by line, else plain text."""
         t = self.server.fetchItem(int(track.id))
-        streams = sorted(t.lyricStreams(), key=lambda s: not s.timed)
+        # The file next to the song goes first: only that one can have word times, and Plex
+        # doesn't say so (it doesn't even mark it as timed). Plain text goes last.
+        streams = sorted(
+            t.lyricStreams(), key=lambda s: (s.format == "txt", "localmedia" not in (s.provider or ""))
+        )
+        best: lrc.Lyrics | None = None
+        failure: Exception | None = None
         for stream in streams:
-            r = self.server._session.get(
-                self.server.url(stream.key), headers=self.server._headers(), timeout=10
-            )
-            if not r.ok or not r.text.strip():
+            if best and best.timed and stream.format == "txt":
+                break
+            try:
+                found = self._lyric_stream(stream)
+            except Exception as e:  # one bad stream mustn't cost the others
+                failure = e
                 continue
-            return _parse_plex_lyrics(r.text)
-        return None
+            if found and found.worded:
+                return found
+            if found and (best is None or (found.timed and not best.timed)):
+                best = found
+        if best is None and failure is not None:
+            raise failure
+        return best
+
+    def _lyric_stream(self, stream) -> lrc.Lyrics | None:
+        r = self.server._session.get(self.server.url(stream.key), headers=self.server._headers(), timeout=10)
+        return _parse_plex_lyrics(r.text) if r.ok and r.text.strip() else None
 
     def art(self, thumb: str | None, size: int) -> bytes | None:
         if not thumb:

@@ -30,6 +30,7 @@ I spend my working day in a terminal and like to stay in flow there. I usually l
 **Lyrics**
 - Synced lyrics beside the music, full size (`L`), or in a full-screen player with big art (`F`).
 - The line being sung is highlighted. Click any line to jump there.
+- Word by word, when the song has a `.lrc` file next to it with a time for every word (enhanced LRC, `<00:12.34>`).
 
 **Library**
 - Home from your server's hubs: your mixes, recently played, recently added, stations and playlists.

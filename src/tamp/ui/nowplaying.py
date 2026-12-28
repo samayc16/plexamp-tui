@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import ClassVar
 
+from rich.cells import cell_len
 from rich.style import Style
 from rich.text import Text
 from textual import events
@@ -15,7 +16,7 @@ from textual.message import Message
 from textual.screen import Screen
 from textual.widgets import Static
 
-from tamp.lrc import Lyrics
+from tamp.lrc import Lyrics, Word
 from tamp.models import Playback, Track
 from tamp.queue import Queue
 from tamp.ui import fmt
@@ -100,11 +101,39 @@ class ProgressLine(Static):
         self.post_message(Seek(fraction))
 
 
+def _row_with(words: tuple[Word, ...], current: int, width: int) -> tuple[int, int]:
+    """Which words to show (start, stop) when a line is wrapped and only one row is drawn: the
+    row with the current word."""
+    start = used = 0
+    for i, word in enumerate(words):
+        if i > start and used + cell_len(word.text.rstrip()) > width:
+            if i > current:
+                return start, i
+            start, used = i, 0
+        used += cell_len(word.text)
+    return start, len(words)
+
+
+def sung_words(words: tuple[Word, ...], current: int, width: int, style: Style) -> Text:
+    """A line lit up to the word being sung; a long one turns to its next part when it gets there."""
+    start, stop = 0, len(words)
+    if cell_len("".join(word.text for word in words)) > width:
+        start, stop = _row_with(words, current, width - 2)  # room for a "…" on both sides
+    ahead, cut = style + Style(color=fmt.FG), style + Style(color=fmt.DIM)
+    sung = "".join(word.text for word in words[start : current + 1])
+    rest = "".join(word.text for word in words[max(start, current + 1) : stop])
+    text = Text.assemble(("…" if start else "", cut), (sung, style), (rest.rstrip(), ahead))
+    text.append("…" if stop < len(words) else "", style=cut)
+    text.truncate(width, overflow="ellipsis")
+    return text
+
+
 def lyrics_text(lyrics: Lyrics, position_ms: int, height: int, width: int, big: bool = False) -> Text:
-    """The sung line bright and bold, the next ones normal, the past ones dim; centred."""
+    """The sung line bright and bold (word by word if its words have times), the next ones
+    normal, the past ones dim; centred."""
     if not lyrics.lines:
         return Text()
-    current = lyrics.index_at(position_ms)
+    current, word = lyrics.spot_at(position_ms)
     anchor = max(current, 0)
     start = max(0, anchor - height // 3) if lyrics.timed else 0
     text = Text()
@@ -120,7 +149,10 @@ def lyrics_text(lyrics: Lyrics, position_ms: int, height: int, width: int, big: 
             words = fit(words, width).rstrip()
         if lyrics.timed and line.time_ms is not None:  # click a line to jump there (see lyric_seek)
             style += Style(meta={LYRIC_META: max(0, line.time_ms - LYRIC_LEAD_MS)})
-        text.append(words, style=style)
+        if sung and line.words:
+            text.append_text(sung_words(line.words, word, width, style))
+        else:
+            text.append(words, style=style)
         text.append("\n" + ("\n" if big else ""))
     return text
 

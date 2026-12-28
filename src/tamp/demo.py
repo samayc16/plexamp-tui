@@ -43,14 +43,14 @@ _PALETTE = [
     (252, 152, 103),
 ]
 
-_LYRICS = """[00:00.50]Counting the lights on the harbour wall
-[00:04.00]every one a small slow star
-[00:07.50]the radio hums what the sea can't say
-[00:11.00]and I don't know where you are
-[00:15.00]Low orbit, low orbit
-[00:18.50]circling the same old town
-[00:22.00]low orbit, low orbit
-[00:25.50]waiting for the sky to come down
+_LYRICS = """[00:00.50]<00:00.50>Counting <00:01.13>the <00:01.44>lights <00:01.95>on <00:02.20>the <00:02.52>harbour <00:03.09>wall<00:03.47>
+[00:04.00]<00:04.00>every <00:04.61>one <00:05.05>a <00:05.31>small <00:05.92>slow <00:06.45>star<00:06.97>
+[00:07.50]<00:07.50>the <00:07.82>radio <00:08.27>hums <00:08.66>what <00:09.05>the <00:09.37>sea <00:09.69>can't <00:10.15>say<00:10.47>
+[00:11.00]<00:11.00>and <00:11.44>I <00:11.71>don't <00:12.34>know <00:12.87>where <00:13.50>you <00:13.95>are<00:14.40>
+[00:15.00]<00:15.00>Low <00:15.59>orbit, <00:16.54>low <00:17.14>orbit<00:17.97>
+[00:18.50]<00:18.50>circling <00:19.43>the <00:19.89>same <00:20.45>old <00:20.91>town<00:21.47>
+[00:22.00]<00:22.00>low <00:22.59>orbit, <00:23.54>low <00:24.14>orbit<00:24.97>
+[00:25.50]<00:25.50>waiting <00:26.36>for <00:26.83>the <00:27.31>sky <00:27.79>to <00:28.17>come <00:28.75>down<00:29.32>
 [00:30.00](instrumental)
 """
 

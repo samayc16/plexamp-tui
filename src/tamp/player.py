@@ -18,6 +18,7 @@ from tamp.queue import REPEAT_MODES, Queue
 
 REPORT_EVERY_S = 10
 SCROBBLE_AT = 0.9  # Plex counts a play at 90%
+RUN_ON_MS = 1500  # how far to count on from a remote player's last answer: a poll, and some slack
 
 
 class Player:
@@ -40,6 +41,7 @@ class Player:
         self._status_key: tuple = ()
         self.queue = Queue()
         self.state = Playback()
+        self._state_at = 0.0  # when the output said so
         self.output: Output | None = None
         self._reported_at = 0.0
         self._scrobbled: str | None = None
@@ -102,11 +104,22 @@ class Player:
             self.state = replace(self.state, track=track)
         self.on_update(self.state, self.queue)
 
+    @property
+    def live(self) -> Playback:
+        """The state with the position as of now. A remote player is only asked once a second,
+        too coarse for words, so its position runs on in between."""
+        state = self.state
+        if state.paused or not self.remote:
+            return state
+        elapsed = min(int((time.monotonic() - self._state_at) * 1000), RUN_ON_MS)
+        position = state.position_ms + elapsed
+        return replace(state, position_ms=min(position, state.duration_ms or position))
+
     # ── events from the output ──
     def changed(self, state: Playback) -> None:
         if self.remote and 0 <= state.index != self.queue.current:
             self.queue = self.queue.jump(state.index)  # the remote player moved through our queue
-        self.state = state
+        self.state, self._state_at = state, time.monotonic()
         self._maybe_report(state)
         key = (state.track.id if state.track else None, state.paused)
         if key != self._status_key or time.monotonic() - self._status_at >= 1:
