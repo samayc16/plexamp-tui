@@ -14,7 +14,7 @@ from tamp import __version__, install, update
 from tamp.cli import main
 from tamp.update import Release
 
-NEWER, CURRENT = "0.2.0", __version__
+NEWER, CURRENT = "99.0.0", __version__
 
 
 @pytest.fixture(autouse=True)
@@ -97,7 +97,7 @@ def test_to_installs_that_release_which_is_how_you_roll_back(github, monkeypatch
     assert "Installed 0.0.9" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("bad", ["latest", "edge", "0.2", "v0.2.0rc1", "0.2.0; rm -rf ~"])
+@pytest.mark.parametrize("bad", ["latest", "edge", "0.2", "v99.0.0rc1", "99.0.0; rm -rf ~"])
 def test_to_wants_a_release_version(github, monkeypatch, capsys, bad) -> None:
     installed = installed_as(monkeypatch, install.UV)
     assert main(["update", "--to", bad]) == 2
@@ -107,10 +107,10 @@ def test_to_wants_a_release_version(github, monkeypatch, capsys, bad) -> None:
 def test_check_and_to_dont_go_together(monkeypatch) -> None:
     installed_as(monkeypatch, install.UV)
     with pytest.raises(SystemExit):
-        main(["update", "--check", "--to", "v0.2.0"])
+        main(["update", "--check", "--to", "v99.0.0"])
 
 
-@pytest.mark.parametrize("argv", [["update"], ["update", "--check"], ["update", "--to", "v0.2.0"]])
+@pytest.mark.parametrize("argv", [["update"], ["update", "--check"], ["update", "--to", "v99.0.0"]])
 def test_a_dev_install_is_left_alone(github, monkeypatch, capsys, argv) -> None:
     installed = installed_as(monkeypatch, install.DEV)
     assert main(argv) == 0
@@ -122,7 +122,7 @@ def test_pipx_gets_the_command_to_run(github, monkeypatch, capsys) -> None:
     installed = installed_as(monkeypatch, install.PIPX)
     assert main(["update"]) == 10
     assert not installed
-    assert "pipx install --force https://github.com/samayc16/plexamp-tui/releases/download/v0.2.0/" in (
+    assert "pipx install --force https://github.com/samayc16/plexamp-tui/releases/download/v99.0.0/" in (
         capsys.readouterr().out
     )
 

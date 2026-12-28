@@ -15,7 +15,7 @@ from tamp.ui import menus, nowplaying, signin
 from tamp.ui.main import MainScreen
 from tamp.update import Release
 
-NOTICE = f"plexamp-tui 0.2.0 is out (you have {__version__}). Press U to update."
+NOTICE = f"plexamp-tui 99.0.0 is out (you have {__version__}). Press U to update."
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +23,7 @@ def private_state(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "UPDATE_FILE", tmp_path / "update.json")
 
 
-def installed_as(monkeypatch, kind: str, latest: str = "0.2.0") -> list[Release]:
+def installed_as(monkeypatch, kind: str, latest: str = "99.0.0") -> list[Release]:
     """tamp is installed `kind` and GitHub's latest is `latest`; returns what uv installed."""
     monkeypatch.setattr(install, "detect", lambda: install.Install(kind, Path("/tools/plexamp-tui")))
     monkeypatch.setattr(update, "check", lambda: Release.named(latest))
@@ -50,11 +50,11 @@ async def test_a_newer_release_is_announced_once_and_U_installs_it(monkeypatch) 
         assert messages(app).count(NOTICE) == 1
         await pilot.press("U")
         await pilot.pause(0.3)
-        assert installed == [Release("0.2.0")]
-        assert "Updated to 0.2.0: restart tamp to use it" in messages(app)
+        assert installed == [Release("99.0.0")]
+        assert "Updated to 99.0.0: restart tamp to use it" in messages(app)
         await pilot.press("U")
         await pilot.pause(0.1)
-        assert installed == [Release("0.2.0")]  # once is enough
+        assert installed == [Release("99.0.0")]  # once is enough
 
 
 async def test_the_notice_comes_once_per_version_across_restarts(monkeypatch) -> None:
@@ -82,7 +82,7 @@ async def test_a_failed_update_says_why_without_a_token(monkeypatch) -> None:
         await pilot.press("U")
         await pilot.pause(0.3)
         error = next(n for n in app._notifications if n.severity == "error")
-        assert error.message.startswith("Couldn't update to 0.2.0: error: Failed to download")
+        assert error.message.startswith("Couldn't update to 99.0.0: error: Failed to download")
         assert "abc123" not in error.message
 
 
@@ -94,7 +94,7 @@ async def test_pipx_gets_the_command_not_a_key(monkeypatch) -> None:
         await app.check_for_update().wait()
         await pilot.press("U")
         await pilot.pause(0.2)
-        notices = [m for m in messages(app) if "0.2.0 is out" in m]
+        notices = [m for m in messages(app) if "99.0.0 is out" in m]
         assert notices and all("To update: pipx install --force https://" in m for m in notices)
         assert "Press U" not in notices[0]
         assert not installed
@@ -152,7 +152,7 @@ async def test_startup_never_waits_for_the_check(monkeypatch) -> None:
 
     def slow_check() -> Release | None:
         answer.wait(5)
-        return Release("0.2.0")
+        return Release("99.0.0")
 
     async def connect_plex(self) -> DemoLibrary:  # a real start, with an invented library
         return DemoLibrary()
