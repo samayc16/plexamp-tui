@@ -6,9 +6,9 @@ import threading
 import time
 from types import SimpleNamespace
 
-import plexapi.playqueue
 import pytest
 
+from tamp import playqueues
 from tamp.companion import Timeline
 from tamp.models import Device, Track
 from tamp.output import RemoteOutput
@@ -80,37 +80,34 @@ class Phone:
 
 @pytest.fixture
 def phone_queues(monkeypatch):
-    """PlayQueue.get reads the stand-in phone's queues, as the server would."""
+    """Reading and changing a play queue on the server reaches the stand-in phone's."""
     phones: list[Phone] = []
 
-    def get(cls, server, play_queue_id, own=False, window=50, **_kw):
+    def contents(server, pq_id: str, window: int):
         phone = phones[-1]
-        keys = phone.queues[str(play_queue_id)]
+        keys = phone.queues[pq_id]
         items = [
-            SimpleNamespace(type="track", ratingKey=k, playQueueItemID=int(play_queue_id) * 1000 + n)
+            SimpleNamespace(type="track", ratingKey=k, playQueueItemID=int(pq_id) * 1000 + n)
             for n, k in enumerate(keys)
         ]
-        selected = keys.index(phone.key) if phone.key in keys else 0
+        return items, keys.index(phone.key) if phone.key in keys else 0
 
-        def add_item(item, playNext=False, refresh=True) -> None:
-            phone.adds.append((str(item.ratingKey), playNext))
-            keys.insert(keys.index(phone.key) + 1, str(item.ratingKey))  # simplified Up Next
+    def add(server, pq_id: str, rating_keys: list[str], play_next: bool) -> None:
+        phone = phones[-1]
+        keys = phone.queues[pq_id]
+        for key in reversed(rating_keys) if play_next else rating_keys:
+            phone.adds.append((key, play_next))
+            keys.insert(keys.index(phone.key) + 1, key)  # simplified Up Next
             phone.version += 1
 
-        return SimpleNamespace(
-            items=items, playQueueSelectedItemID=items[selected].playQueueItemID, addItem=add_item
-        )
-
-    monkeypatch.setattr(plexapi.playqueue.PlayQueue, "get", classmethod(get))
+    monkeypatch.setattr(playqueues, "contents", contents)
+    monkeypatch.setattr(playqueues, "add", add)
     return phones
-
-
-SERVER = SimpleNamespace(fetchItem=lambda key: SimpleNamespace(ratingKey=key.rsplit("/", 1)[-1]))
 
 
 async def _following(phone: Phone, phones: list[Phone], handoff_s: float = 5.0):
     phones.append(phone)
-    out = RemoteOutput(Device("phone", "iPhone"), server=SERVER, library=Lib(), companion=phone)
+    out = RemoteOutput(Device("phone", "iPhone"), server=None, library=Lib(), companion=phone)
     out.POLL_S, out.HANDOFF_S = 0.02, handoff_s
     player = Player(Lib(), on_update=lambda s, q: None, on_error=phone.errors.append, report=False)
     adopted: list[list[str]] = []

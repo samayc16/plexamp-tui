@@ -1,4 +1,5 @@
-"""Finding the play queue a player is on, when the player itself can't be asked (another network).
+"""Play queues as the server keeps them: finding the one a player is on when the player itself
+can't be asked (another network), reading it and changing it.
 
 Plexamp keeps its queue on the server, and the server moves the queue's current track along as
 the player reports what it plays. The sessions list says what that track is but not which queue
@@ -12,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from urllib.parse import quote
 from xml.etree import ElementTree
 
 CHECK_EVERY_S = 5.0  # how often a known queue is checked for changes while one track plays
@@ -28,6 +30,33 @@ class Head:
     id: str
     version: int  # bumps when its contents change
     rating_key: str  # its current track
+
+
+def contents(server, pq_id: str, window: int) -> tuple[list, int]:
+    """Its items, up to `window` on each side of the current one, and which of them that is.
+    own=0: read it, never take it over from the player. (plexapi's PlayQueue mistakes the current
+    item's place in the whole queue for its place in the window, and fails far into a long one.)"""
+    data = server.query(f"/playQueues/{pq_id}?own=0&window={window}&includeBefore=1&includeAfter=1")
+    items = server.findItems(data)
+    selected = data.get("playQueueSelectedItemID")
+    return items, next((i for i, item in enumerate(items) if str(item.playQueueItemID) == selected), 0)
+
+
+def add(server, pq_id: str, rating_keys: list[str], play_next: bool) -> None:
+    """Add tracks, in this order, at the front or the end of its Up Next."""
+    uri = f"server://{server.machineIdentifier}/com.plexapp.plugins.library/library/metadata/{','.join(rating_keys)}"
+    server.query(f"/playQueues/{pq_id}?uri={quote(uri, safe='')}&next={int(play_next)}", server._session.put)
+
+
+def move_up(server, pq_id: str, item_id: int, after: int) -> None:
+    """Move an item to right after another."""
+    server.query(f"/playQueues/{pq_id}/items/{item_id}/move?after={after}", server._session.put)
+
+
+def replace_rest(server, pq_id: str, rating_keys: list[str]) -> None:
+    """Keep only the current item and put these after it."""
+    server.query(f"/playQueues/{pq_id}/items", server._session.delete)
+    add(server, pq_id, rating_keys, play_next=True)
 
 
 class QueueFinder:

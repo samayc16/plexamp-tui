@@ -348,6 +348,9 @@ def output_for(device_id: str, client_id: str, token: str, server: PlexServer, l
         companion = companion or found  # reachable, but not trusted with the token: keep looking
     device = info.device if info else (lan.device if lan else Device(id=device_id, name="player"))
     if relay and (companion is None or not companion.token):
-        creates_queues = device.product.startswith("Plexamp") or device.product == PRODUCT  # tamp too
-        companion = Relay(device_id, client_id, token, creates_queues=creates_queues)
+        plexamp = device.product.startswith("Plexamp")
+        creates_queues = plexamp or device.product == PRODUCT  # tamp too
+        companion = Relay(
+            device_id, client_id, token, creates_queues=creates_queues, takes_details=not plexamp
+        )
     return RemoteOutput(device, server, library, companion)

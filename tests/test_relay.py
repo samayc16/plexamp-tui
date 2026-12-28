@@ -265,7 +265,7 @@ def test_off_this_network_a_relay_player_goes_through_plex_tv_without_probing_fa
     monkeypatch.setattr(plex, "on_local_network", lambda host: host == "127.0.0.1")
     out = plex.output_for(PHONE, "c", "secret", server=None, library=None)
     assert isinstance(out.companion, Relay) and out.companion.base_url == "https://plex.tv"
-    assert out.companion.creates_queues  # Plexamp
+    assert out.companion.creates_queues and not out.companion.takes_details  # Plexamp
     assert probed == [plex.LOCAL_PLAYER]  # the phone's home address isn't tried from elsewhere
 
 
@@ -278,7 +278,7 @@ def test_another_tamp_builds_the_queue_itself_and_hears_who_sent_it(monkeypatch)
     monkeypatch.setattr(plex, "gdm_players", dict)
     monkeypatch.setattr(plex, "_companion", lambda *a, **k: None)
     out = plex.output_for("laptop", "c", "secret", server=None, library=None)
-    assert isinstance(out.companion, Relay) and out.companion.creates_queues
+    assert isinstance(out.companion, Relay) and out.companion.creates_queues and out.companion.takes_details
     assert out.companion._headers()["X-Plex-Device-Name"].startswith(f"{PRODUCT} (")  # "tamp (Linux)"
 
 

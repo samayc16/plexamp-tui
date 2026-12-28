@@ -235,9 +235,9 @@ class Player:
         await self.set_repeat(self.queue.cycle_repeat().repeat)
 
     async def set_repeat(self, mode: str) -> None:
+        if self.output and not await self._guard(self.output.set_repeat(mode)):
+            return
         self.queue = replace(self.queue, repeat=mode)
-        if self.output:
-            await self._guard(self.output.set_repeat(self.queue.repeat))
         self._save_queue()
         self.on_update(self.state, self.queue)
 

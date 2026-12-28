@@ -15,6 +15,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from typing import Any, Protocol
 
+from tamp import playqueues
 from tamp.companion import Relay, Timeline
 from tamp.errors import describe
 from tamp.library import QUICK_TIMEOUT, Library, with_timeout
@@ -40,6 +41,9 @@ class Output(Protocol):
     async def set_repeat(self, mode: str) -> None: ...
     async def stop(self) -> None: ...
     async def close(self) -> None: ...
+
+
+QUEUE_UNKNOWN = "tamp hasn't found that player's queue on your server yet: try again in a moment"
 
 
 class ReadOnly(RuntimeError):
@@ -263,6 +267,7 @@ class RemoteOutput:
     HANDOFF_S = 15.0  # how long a player may take to move to a queue tamp handed it
     FAILURES_BEFORE_SAYING = 5  # polls in a row that fail before it's worth a message
     VOLUME_KNOWN_S = 600.0  # after that long, someone may have changed it on the player
+    RELOAD_S = 2.0  # for a player to reload its queue; a phone took 0.4 s on Wi-Fi
 
     def __init__(
         self,
@@ -297,6 +302,7 @@ class RemoteOutput:
         self._finder = QueueFinder(self._quick)  # for a player that can't say which queue it's on
         self._finding: asyncio.Task | None = None
         self._volume_set_at: float | None = None
+        self._tasks = TaskSet(lambda message: self.on_error(message))
 
     @property
     def controllable(self) -> bool:
@@ -305,11 +311,16 @@ class RemoteOutput:
     @property
     def volume_known(self) -> bool:
         """Nothing says how loud a player on another network is, except tamp having just set it.
-        A step from a guess could blast."""
-        if not isinstance(self.companion, Relay):
+        A step from a guess could blast. (True where it can't be set: there's nothing to ask.)"""
+        if not isinstance(self.companion, Relay) or not self.companion.takes_details:
             return True
         at = self._volume_set_at
         return at is not None and time.monotonic() - at < self.VOLUME_KNOWN_S
+
+    @property
+    def _name_only(self) -> bool:
+        """A player that gets no more of a command than its name: see Relay."""
+        return isinstance(self.companion, Relay) and not self.companion.takes_details
 
     def _require(self):
         if self.companion is None:
@@ -411,18 +422,15 @@ class RemoteOutput:
         return (pq_id, version) != seen or not playing_is_known
 
     def _fetch_queue(self, pq_id: str) -> Queue | None:
-        from plexapi.playqueue import PlayQueue
-
-        try:  # own=False: read it, never take it over from the player
-            pq = PlayQueue.get(self._quick, int(pq_id), own=False, window=REMOTE_WINDOW // 2)
+        try:
+            items, at = playqueues.contents(self._quick, pq_id, REMOTE_WINDOW // 2)
         except Exception:
             return None
-        items = [item for item in pq.items if getattr(item, "type", "") == "track"]
-        tracks = tuple(self.library.track_from(item) for item in items)
-        self._tracks.update((t.id, t) for t in tracks)
-        current = next(
-            (i for i, item in enumerate(items) if item.playQueueItemID == pq.playQueueSelectedItemID), 0
+        current = sum(getattr(item, "type", "") == "track" for item in items[:at])
+        tracks = tuple(
+            self.library.track_from(item) for item in items if getattr(item, "type", "") == "track"
         )
+        self._tracks.update((t.id, t) for t in tracks)
         return Queue(tracks=tracks, current=current if tracks else -1, source=self.device.name)
 
     def _track(self, rating_key: str) -> Track:
@@ -471,6 +479,10 @@ class RemoteOutput:
         if queue.track is None:
             await self.stop()
             return
+        if self._name_only:
+            window = [t.id for t in queue.tracks[queue.current :][:REMOTE_WINDOW]]
+            await self._skip_to(lambda pq_id: playqueues.replace_rest(self.server, pq_id, window))
+            return
         self._loads += 1
         before = self._pq_seen[0]
         if not before:  # not polled yet: learn which queue it has, so that one isn't taken for ours
@@ -486,6 +498,30 @@ class RemoteOutput:
             self._handoff = None  # it kept its own queue: go on following that
             raise
 
+    async def _skip_to(self, arrange: Callable[[str], None]) -> None:
+        """Get a player that can't be told which track to the one `arrange` puts next in its
+        queue on the server: it reloads the queue, then skips."""
+        companion, pq_id = self._require(), self.play_queue_id
+        if not pq_id and self.state.track is None:
+            raise ReadOnly("from another network, tamp needs it playing: start any song on it first")
+        if not pq_id:
+            raise ReadOnly(QUEUE_UNKNOWN)
+        self._loads += 1
+        loads = self._loads
+
+        def prepare() -> None:
+            companion.refresh_play_queue(pq_id)  # not connected? then this fails, and nothing's changed
+            arrange(pq_id)
+            companion.refresh_play_queue(pq_id)
+
+        await asyncio.to_thread(prepare)
+        self._tasks.spawn(self._skip_once_reloaded(loads))
+
+    async def _skip_once_reloaded(self, loads: int) -> None:
+        await asyncio.sleep(self.RELOAD_S)
+        if loads == self._loads:  # else something else was picked meanwhile: that one skips
+            await self.skip(1)
+
     async def queue_changed(self, queue: Queue) -> None:
         """Only additions (add) and jumps (jump) reach a remote player; the Player refuses
         other edits there, so there's nothing to send."""
@@ -496,6 +532,10 @@ class RemoteOutput:
         whole: a playlist stays long, a station keeps going."""
         companion = self._require()
         if queue.track is None:
+            return
+        if self._name_only:
+            await self._skip_to(lambda pq_id: self._bring_up(pq_id, queue))
+            self.queue = queue
             return
         if isinstance(companion, Relay) and not self.play_queue_id:
             # its queue isn't found (yet): skip within what tamp handed it
@@ -512,6 +552,19 @@ class RemoteOutput:
         await asyncio.to_thread(companion.skip_to, queue.track.id)
         self.queue = queue
 
+    def _bring_up(self, pq_id: str, queue: Queue) -> None:
+        """Make queue.track the next one in the player's queue."""
+        assert queue.track is not None
+        items, at = playqueues.contents(self.server, pq_id, REMOTE_WINDOW // 2)
+        there = [i for i, item in enumerate(items) if i != at and str(item.ratingKey) == queue.track.id]
+        if not there:
+            playqueues.add(self.server, pq_id, [queue.track.id], play_next=True)
+            return
+        meant = at + queue.current - self.queue.current  # the same track can be in it twice
+        index = min(there, key=lambda i: abs(i - meant))
+        if index != at + 1:
+            playqueues.move_up(self.server, pq_id, items[index].playQueueItemID, items[at].playQueueItemID)
+
     async def add(self, queue: Queue, tracks: list[Track], play_next: bool) -> None:
         """Add tracks to the player's play queue on the server, at the front or the end of its
         Up Next, as the Player did to `queue`; nothing restarts. Each track is added as itself,
@@ -519,17 +572,12 @@ class RemoteOutput:
         companion = self._require()
         pq_id = self.play_queue_id
         if isinstance(companion, Relay) and not pq_id:
-            raise ReadOnly("tamp hasn't found that player's queue on your server yet: try again in a moment")
+            raise ReadOnly(QUEUE_UNKNOWN)
         if not pq_id:
             raise ReadOnly(f"{self.device.name} has nothing queued to add to: play something first")
 
         def push() -> None:
-            from plexapi.playqueue import PlayQueue
-
-            pq = PlayQueue.get(self.server, int(pq_id), own=False)
-            for t in reversed(tracks) if play_next else tracks:  # play next: each goes to the front
-                item = self.server.fetchItem(f"/library/metadata/{t.id}")
-                pq.addItem(item, playNext=play_next, refresh=False)
+            playqueues.add(self.server, pq_id, [t.id for t in tracks], play_next)
             companion.refresh_play_queue(pq_id)
 
         await asyncio.to_thread(push)
@@ -563,6 +611,7 @@ class RemoteOutput:
             await asyncio.to_thread(self.companion.command, "stop")
 
     async def close(self) -> None:
+        self._tasks.cancel_all()
         if self._finding:
             self._finding.cancel()
         if self._poller:

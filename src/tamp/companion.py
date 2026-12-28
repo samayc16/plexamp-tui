@@ -195,7 +195,11 @@ class Relay(Companion):
     elsewhere. Works wherever both can reach plex.tv, an SSH session at work included.
 
     Only plex.tv answers, saying whether it handed the command on: no timeline comes back, so
-    what the player plays is read from the server's sessions. The token goes to plex.tv alone."""
+    what the player plays is read from the server's sessions. The token goes to plex.tv alone.
+
+    Plexamp (up to 5.1 at least) takes only the name of a command that comes this way and drops
+    the rest: "seek to 1:05" arrives as "seek", which restarts the song. `takes_details` is False
+    for it, and what would go wrong is refused here instead of sent."""
 
     def __init__(
         self,
@@ -203,12 +207,14 @@ class Relay(Companion):
         client_id: str,
         token: str,
         creates_queues: bool = True,
+        takes_details: bool = True,
         base_url: str = PLEX_TV,
         timeout: float = TIMEOUT,
     ) -> None:
         super().__init__(base_url, target_id, client_id, token, timeout)
         self.host = "plex.tv"
         self.creates_queues = creates_queues  # Plexamp does; a TV wants a server-made queue
+        self.takes_details = takes_details
 
     def _headers(self) -> dict[str, str]:
         # the full name, "tamp (Linux)": the player says who started the music
@@ -232,6 +238,17 @@ class Relay(Companion):
 
     def timeline(self, wait: bool = False) -> Timeline | None:
         return None
+
+    def seek(self, offset_ms: int) -> None:
+        if offset_ms > 0 and not self.takes_details:
+            raise PlayerError("from another network, Plexamp can only go back to the start of a song")
+        super().seek(offset_ms)
+
+    def set_parameters(self, **params: int) -> None:
+        if not self.takes_details:
+            what = "volume" if "volume" in params else "repeat and shuffle"
+            raise PlayerError(f"Plexamp doesn't take {what} from another network: change it on the player")
+        super().set_parameters(**params)
 
     def play_queue(self, server, rating_keys: list[str], start_key: str, shuffle: bool = False) -> None:
         """A relayed command can't be refused back to us, so pick by player: Plexamp builds the
