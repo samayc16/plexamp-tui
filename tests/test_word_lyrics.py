@@ -1,9 +1,11 @@
 """Word-by-word lyrics: a .lrc with a time for every word (<mm:ss.xx>), lit as each one is sung."""
 
+import unicodedata
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from tamp import lrc
 from tamp.demo import DemoLibrary
@@ -129,7 +131,17 @@ class _Server:
         body = self.bodies[key]
         if isinstance(body, Exception):
             raise body
-        return SimpleNamespace(ok=body is not None, text=body or "")
+        return _response(body)
+
+
+def _response(body: str | bytes | None) -> requests.Response:
+    """What Plex answers: text/plain or XML in UTF-8, without saying it's UTF-8."""
+    r = requests.Response()
+    r.status_code = 404 if body is None else 200
+    r._content = body.encode() if isinstance(body, str) else body or b""
+    r.headers["Content-Type"] = "text/plain"
+    r.encoding = requests.utils.get_encoding_from_headers(r.headers)
+    return r
 
 
 LOCAL = {"provider": "com.plexapp.agents.localmedia"}  # Plex doesn't mark these as timed
@@ -156,6 +168,27 @@ def test_line_times_beat_plain_text() -> None:
 def test_plain_text_is_better_than_nothing() -> None:
     lyrics, _ = _lyrics(({"timed": True}, None), ({"format": "txt"}, "plain"))
     assert [line.text for line in lyrics.lines] == ["plain"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "[00:01.00]déjà vu, ça m'arrive où".encode(),
+        "\ufeff[00:01.00]déjà vu, ça m'arrive où".encode(),  # with a byte order mark
+        unicodedata.normalize("NFD", "[00:01.00]déjà vu, ça m'arrive où").encode(),  # e + ´ apart
+        "[00:01.00]déjà vu, ça m'arrive où".encode("cp1252"),  # an old Windows file
+        "[00:01.00]déjà vu, ça m'arrive où".encode("utf-16"),
+        '<Lyrics><Line startOffset="1000"><Span text="déjà vu, ça m\'arrive où"/></Line></Lyrics>'.encode(),
+        (
+            '<?xml version="1.0" encoding="UTF-8"?><Lyrics><Line startOffset="1000">'
+            '<Span text="déjà vu, ça m\'arrive où"/></Line></Lyrics>'
+        ).encode(),
+    ],
+)
+def test_accents_come_out_right(body) -> None:
+    lyrics, _ = _lyrics((LOCAL, body))
+    assert lyrics.lines[0].text == "déjà vu, ça m'arrive où"
+    assert lyrics.lines[0].time_ms == 1000
 
 
 def test_a_stream_that_fails_does_not_lose_the_others() -> None:

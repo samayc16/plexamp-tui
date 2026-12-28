@@ -186,17 +186,21 @@ def queue_length(queue: Queue) -> int:
     return len(queue.upcoming) + bool(queue.up_next) + bool(queue.rest)
 
 
-def queue_text(queue: Queue, first: int, height: int, width: int) -> Text:
-    """`height` rows of what's still to play, from row `first`."""
+def queue_text(queue: Queue, first: int, height: int, width: int, chosen: int | None = None) -> Text:
+    """`height` rows of what's still to play, from row `first`, with the `chosen` song lit."""
     text = Text()
     for heading, position in islice(_queue_rows(queue), first, first + height):
         if heading:
             text.append(fit(heading, width).rstrip() + "\n", style=f"bold {fmt.DIM}")
             continue
         track = queue.tracks[position]
-        row = Text.assemble((track.title, fmt.FG), (f"  {track.artist}", fmt.DIM))
+        artist = fmt.FG if position == chosen else fmt.DIM  # dim is hard to read on a lit row
+        row = Text.assemble((track.title, fmt.FG), (f"  {track.artist}", artist))
         row.truncate(width, overflow="ellipsis")
-        row.stylize(Style(meta={QUEUE_META: position}))  # double-click plays it (see SongPane)
+        if position == chosen:
+            row.pad_right(width - row.cell_len)
+            row.stylize(Style(bgcolor=fmt.SELECT))
+        row.stylize(Style(meta={QUEUE_META: position}))  # a click plays it (see SongPane)
         text.append_text(row).append("\n")
     return text
 
@@ -282,17 +286,23 @@ class PanelEdge(Static):
             self.post_message(self.Reset())
 
 
+def _queued_at(event: events.MouseEvent) -> int | None:
+    """The song in the queue under the mouse."""
+    return event.style.meta.get(QUEUE_META) if event.style else None
+
+
 class SongPane(Static):
-    """Lyrics or the queue, in the room it has. The wheel scrolls the queue; a double-click plays
-    from there."""
+    """Lyrics or the queue, in the room it has. The wheel scrolls the queue; a click plays from
+    there."""
 
     class PlayQueued(Message):
-        """A song in the queue was double-clicked."""
+        """A song in the queue was picked."""
 
         def __init__(self, position: int) -> None:
             super().__init__()
             self.position = position
 
+    chosen: int | None = None  # the song under the mouse, or picked with the keyboard
     _queue: Queue | None = None  # while that's what it shows
     _first = 0  # the row on top
     _scrolled_during = -1  # the song (its place in the queue) it was scrolled during
@@ -315,9 +325,11 @@ class SongPane(Static):
             return
         if self._scrolled_during != queue.current:  # another song: back to the top
             self._first, self._scrolled_during = 0, queue.current
+        if self.chosen is not None and not queue.current < self.chosen < len(queue.tracks):
+            self.chosen = None  # played by now, or gone
         height = max(4, self.size.height)
         self._first = max(0, min(self._first, queue_length(queue) - height))
-        self.update(queue_text(queue, self._first, height, max(10, self.size.width)))
+        self.update(queue_text(queue, self._first, height, max(10, self.size.width), self.chosen))
 
     def show_text(self, text: str) -> None:
         self._queue = None
@@ -334,9 +346,43 @@ class SongPane(Static):
     def on_mouse_scroll_up(self) -> None:
         self._scroll(-WHEEL_ROWS)
 
+    @property
+    def has_songs(self) -> bool:
+        """Whether there are songs to pick in it."""
+        return self.display and self._queue is not None and bool(self._queue.upcoming)
+
+    def _choose(self, position: int | None) -> None:
+        if position != self.chosen:
+            self.chosen = position
+            if self._queue is not None:
+                self.show_queue(self._queue)
+
+    def move(self, by: int) -> None:
+        """Pick the next song down (1) or up (-1), scrolling to it."""
+        rows = [
+            (row, position) for row, (heading, position) in enumerate(_queue_rows(self._queue)) if not heading
+        ]
+        now = next((n for n, (_, position) in enumerate(rows) if position == self.chosen), None)
+        n = 0 if now is None else max(0, min(now + by, len(rows) - 1))
+        row, position = rows[n]
+        height = max(4, self.size.height)
+        top = 0 if n == 0 else row  # with the heading over the first song
+        self._first = max(row - height + 1, min(self._first, top))
+        self._choose(position)
+
+    def play_chosen(self) -> None:
+        if self.chosen is not None:
+            self.post_message(self.PlayQueued(self.chosen))
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        self._choose(_queued_at(event))
+
+    def on_leave(self) -> None:
+        self._choose(None)
+
     def on_click(self, event: events.Click) -> None:
-        position = event.style.meta.get(QUEUE_META) if event.style else None
-        if position is not None and event.chain == 2:
+        position = _queued_at(event)
+        if position is not None and event.button == 1 and event.chain == 1:
             self.post_message(self.PlayQueued(position))
 
 
@@ -344,6 +390,7 @@ class NowPlaying(Vertical):
     """The panel: art, the song, and under it its lyrics or the queue."""
 
     show_lyrics = True
+    show_queue = True  # not while the middle has it
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -385,8 +432,10 @@ class NowPlaying(Vertical):
         below = self.query_one("#np-below", SongPane)
         if self.show_lyrics and self.lyrics and self.lyrics.lines:
             below.show_lyrics(self.lyrics, self.state.position_ms)
-        else:
+        elif self.show_queue:
             below.show_queue(self.queue)
+        else:
+            below.show_text(NO_LYRICS if self.state.track else "")
 
 
 class LyricsView(Static):
@@ -420,6 +469,9 @@ class PlayerScreen(Screen):
         Binding("asterisk", "app.like_playing", "like", show=False),
         Binding("x", "swap", "swap lyrics and queue", show=False),
         Binding("l", "under_song", "queue under the song", show=False),
+        Binding("down,j", "pick(1)", "next song in the queue", show=False),
+        Binding("up,k", "pick(-1)", "previous song in the queue", show=False),
+        Binding("enter", "play_picked", "play that song", show=False),
         Binding("less_than_sign", "divide(-1)", "divider left", show=False),
         Binding("greater_than_sign", "divide(1)", "divider right", show=False),
     ]
@@ -436,7 +488,7 @@ class PlayerScreen(Screen):
             yield SongPane("", id="fp-lyrics")
         hint = (
             "  esc back · space pause · n p next / previous · ← → seek · + - volume · * like"
-            " · l queue · x swap · < > size"
+            " · ↑ ↓ enter pick · l queue · x swap · < > size"
         )
         yield Static(Text(hint, style=fmt.DIM), id="fp-hint")
 
@@ -481,6 +533,19 @@ class PlayerScreen(Screen):
     def action_divide(self, direction: int) -> None:
         now = self.query_one("#fp-left").outer_size.width
         self.app.remember(player_width=self._arrange(now + direction * EDGE_STEP))
+
+    @property
+    def _songs(self) -> SongPane | None:
+        """The half with the queue in it, if there is one."""
+        return next((pane for pane in self.query(SongPane) if pane.has_songs), None)
+
+    def action_pick(self, by: int) -> None:
+        if pane := self._songs:
+            pane.move(by)
+
+    def action_play_picked(self) -> None:
+        if pane := self._songs:
+            pane.play_chosen()
 
     def action_swap(self) -> None:
         self.app.remember(player_side="queue" if self.under == "lyrics" else "lyrics")

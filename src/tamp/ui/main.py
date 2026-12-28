@@ -197,13 +197,18 @@ class MainScreen(Commands, Screen):
 
     def action_panel_lyrics(self) -> None:
         """Lyrics or the queue in the panel. Lyrics in the middle move over instead."""
-        if not self._has_panel():
+        if not self._has_panel() or self._queue_in_middle:
             return
         on = self.showing_lyrics or not self.tamp.cfg.panel_lyrics
         self.tamp.remember(panel_lyrics=on)
         self.show_lyrics(False)
         self.tick()
         self.notify(f"side panel: {'lyrics' if on else 'the queue'}")
+
+    @property
+    def _queue_in_middle(self) -> bool:
+        """Then the panel has the lyrics: the queue isn't shown twice."""
+        return not self.showing_lyrics and self.page is not None and self.page.kind == "queue"
 
     async def action_swap(self) -> None:
         """Lyrics in the middle with the queue in the panel, or the other way round."""
@@ -226,6 +231,7 @@ class MainScreen(Commands, Screen):
         crumb = " › ".join(p.title for p in self.pages)
         self.query_one("#crumb", Static).update(Text(f" {crumb}", style=f"bold {fmt.PINK}"))
         self._show_header(page)
+        self.tick()  # the panel depends on what the middle has
 
     def render_rows(self, page: Page) -> None:
         browser = self.query_one("#browser", Browser)
@@ -562,7 +568,8 @@ class MainScreen(Commands, Screen):
         app = self.tamp
         np.state, np.queue, np.lyrics = app.player.live, app.player.queue, app.current_lyrics
         np.device, np.sleep_at, np.loudness = app.device_name, app.player.sleep_at, app.loudness
-        np.show_lyrics = app.cfg.panel_lyrics and not self.showing_lyrics
+        np.show_queue = not self._queue_in_middle
+        np.show_lyrics = self._queue_in_middle or (app.cfg.panel_lyrics and not self.showing_lyrics)
         np.refresh_view()
         if self.showing_lyrics:
             track = np.state.track

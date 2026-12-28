@@ -156,3 +156,56 @@ async def test_both_halves_fit_at_any_size(saved, size, width) -> None:
         right = app.screen.query_one("#fp-lyrics")
         assert left(app) >= least and right.outer_size.width >= least
         assert right.region.right <= size[0]
+
+
+@pytest.mark.parametrize("keys", [(), ("x",)])  # the queue under the song, and in the big half
+async def test_a_song_in_the_queue_can_be_picked_with_the_keyboard(saved, monkeypatch, keys) -> None:
+    app = TampApp(demo=True)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await open_player(app, pilot)
+        jumps: list[int] = []
+
+        async def jump(position: int) -> None:
+            jumps.append(position)
+
+        monkeypatch.setattr(app.player, "jump", jump)
+        await pilot.press(*keys, "enter")
+        assert jumps == []  # nothing picked yet
+        await pilot.press("down", "down", "j", "up", "enter")
+        await pilot.pause(0.1)
+        assert jumps == [2]
+        pane = app.screen.query_one("#fp-lyrics" if keys else "#fp-below")
+        await pilot.press(*["down"] * 60)  # past the end, and past what fits
+        await pilot.pause(0.1)
+        assert pane.chosen == 39
+        titles = [pane.render().plain.splitlines()[pane.size.height - 1]]
+        assert titles[0].startswith(app.player.queue.tracks[39].title)
+        await pilot.press(*["up"] * 60)
+        await pilot.pause(0.1)
+        assert pane.chosen == 1 and pane.render().plain.startswith("up next")
+
+
+async def test_a_song_in_the_full_screen_queue_plays_on_a_click(saved, monkeypatch) -> None:
+    app = TampApp(demo=True)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await open_player(app, pilot)
+        jumps: list[int] = []
+
+        async def jump(position: int) -> None:
+            jumps.append(position)
+
+        monkeypatch.setattr(app.player, "jump", jump)
+        await pilot.click("#fp-below", offset=(2, 2))
+        await pilot.pause(0.1)
+        assert jumps == [2]
+
+
+async def test_picking_with_the_queue_hidden_does_nothing(saved) -> None:
+    saved.append(config.Config(client_id="t", player_side=""))
+    app = TampApp(demo=True)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await open_player(app, pilot)
+        before = app.player.queue.current
+        await pilot.press("down", "enter")
+        await pilot.pause(0.1)
+        assert app.player.queue.current == before and isinstance(app.screen, PlayerScreen)

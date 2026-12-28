@@ -11,6 +11,7 @@ from tamp.models import Playback, Track
 from tamp.queue import Queue
 from tamp.ui.main import CENTER_MIN
 from tamp.ui.nowplaying import (
+    NO_LYRICS,
     PANEL_MIN,
     PANEL_WIDTH,
     LyricsView,
@@ -222,7 +223,7 @@ async def test_l_moves_lyrics_from_the_middle_to_the_side() -> None:
         assert middle(app) == "home" and "line number 20" in below(app)
 
 
-async def test_the_panels_queue_scrolls_and_plays_on_a_double_click(saved, monkeypatch) -> None:
+async def test_the_panels_queue_scrolls_and_plays_on_a_click(saved, monkeypatch) -> None:
     saved.append(config.Config(client_id="t", panel_lyrics=False))
     app = TampApp(demo=True)
     async with app.run_test(size=(160, 45)) as pilot:
@@ -234,24 +235,67 @@ async def test_the_panels_queue_scrolls_and_plays_on_a_double_click(saved, monke
             jumps.append(position)
 
         monkeypatch.setattr(app.player, "jump", jump)
-        await pilot.click("#np-below", offset=(2, 3))
+        await pilot.click("#np-below", offset=(2, 0))  # the heading
+        await pilot.click("#np-below", offset=(2, 3), button=3)
+        await pilot.pause(0.1)
+        assert jumps == []
         await pilot.pause(0.6)
-        assert jumps == []  # one click is no reason to change the song
         await pilot.click("#np-below", offset=(2, 3), times=2)
         await pilot.pause(0.1)
-        assert jumps == [3]  # under the heading: songs 1, 2, 3
+        assert jumps == [3]  # under the heading: songs 1, 2, 3; a double-click is still one jump
         pane = app.screen.query_one("#np-below")
         for _ in range(60):  # far past the end
             pane.post_message(events.MouseScrollDown(pane, 2, 2, 0, 1, 0, False, False, False))
         await pilot.pause(0.2)
         assert len(below(app).splitlines()) == pane.size.height  # the last page is a full one
         await pilot.pause(0.6)
-        await pilot.click("#np-below", offset=(2, pane.size.height - 1), times=2)
+        await pilot.click("#np-below", offset=(2, pane.size.height - 1))
         await pilot.pause(0.1)
         assert jumps == [3, 59]
         app.player.queue = app.player.queue.jump(20)  # another song: from the top again
         app._main().tick()
         assert below(app).startswith("up next")
+
+
+async def test_the_song_under_the_mouse_lights_up(saved) -> None:
+    saved.append(config.Config(client_id="t", panel_lyrics=False))
+    app = TampApp(demo=True)
+    async with app.run_test(size=(160, 45)) as pilot:
+        await pilot.pause(0.3)
+        await sing(app, pilot, songs=60)
+        pane = app.screen.query_one("#np-below")
+        await pilot.hover("#np-below", offset=(2, 3))
+        await pilot.pause(0.1)
+        assert pane.chosen == 3
+        await pilot.hover("#np-below", offset=(2, 0))  # the heading
+        await pilot.pause(0.1)
+        assert pane.chosen is None
+        await pilot.hover("#np-below", offset=(2, 4))
+        await pilot.hover("#nav")
+        await pilot.pause(0.1)
+        assert pane.chosen is None
+
+
+async def test_the_queue_page_never_has_the_queue_beside_it(saved) -> None:
+    app = TampApp(demo=True)
+    async with app.run_test(size=(160, 45)) as pilot:
+        await pilot.pause(0.3)
+        await sing(app, pilot)
+        await pilot.press("8")
+        await pilot.pause(0.1)
+        assert middle(app) == "queue" and "line number 20" in below(app)
+        await pilot.press("l")  # nothing to swap with
+        await pilot.pause(0.1)
+        assert "line number 20" in below(app) and not saved
+        await pilot.press("1", "l")
+        await pilot.pause(0.2)
+        assert below(app).startswith("up next")
+        await pilot.press("8")  # hidden elsewhere, but here the queue has the middle
+        await pilot.pause(0.2)
+        assert "line number 20" in below(app)
+        app.current_lyrics = None
+        app._main().tick()
+        assert below(app) == NO_LYRICS
 
 
 def test_the_panels_queue_has_what_you_added_first() -> None:

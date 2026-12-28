@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import bisect
+import codecs
 import re
+import unicodedata
 from dataclasses import dataclass
 
 _TIME = re.compile(r"\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]")
@@ -75,6 +77,19 @@ def _words(body: str, line_ms: int, shift_ms: int) -> tuple[Word, ...]:
     if words:
         words[-1] = Word(words[-1].time_ms, words[-1].text.rstrip())
     return tuple(words)
+
+
+def decode(body: bytes) -> str:
+    """A lyrics file as text: UTF-8 nearly always, else UTF-16 or an old Windows file. Accents
+    written as a letter plus a mark become one character, which every terminal draws right."""
+    if body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = body.decode("utf-16", "replace")
+    else:
+        try:
+            text = body.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = body.decode("cp1252", "replace")
+    return unicodedata.normalize("NFC", text)
 
 
 def parse(text: str) -> Lyrics:

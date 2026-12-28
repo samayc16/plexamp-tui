@@ -399,7 +399,8 @@ class PlexLibrary:
 
     def _lyric_stream(self, stream) -> lrc.Lyrics | None:
         r = self.server._session.get(self.server.url(stream.key), headers=self.server._headers(), timeout=10)
-        return _parse_plex_lyrics(r.text) if r.ok and r.text.strip() else None
+        text = lrc.decode(r.content) if r.ok else ""  # not r.text: Plex doesn't name the encoding
+        return _parse_plex_lyrics(text) if text.strip() else None
 
     def art(self, thumb: str | None, size: int) -> bytes | None:
         if not thumb:

@@ -13,7 +13,7 @@ from tamp.ui import theme
 # the colour names the UI code uses, mapped to theme roles; read at render time (fmt.PINK)
 ROLES = {
     "PINK": "accent", "GREEN": "playing", "YELLOW": "highlight", "CYAN": "album",
-    "PURPLE": "extra", "ORANGE": "warm", "DIM": "dim", "FG": "fg",
+    "PURPLE": "extra", "ORANGE": "warm", "DIM": "dim", "FG": "fg", "SELECT": "select",
 }  # fmt: skip
 
 
