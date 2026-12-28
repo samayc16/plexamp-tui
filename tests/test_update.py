@@ -125,6 +125,46 @@ def test_no_release_yet_is_not_an_error(github) -> None:
     assert update.latest() is None
 
 
+@pytest.mark.parametrize("code", [403, 429, 500])
+def test_when_the_api_wont_answer_the_release_link_does(github, monkeypatch, code) -> None:
+    """The API allows 60 requests an hour per address, which an office shares."""
+    github.error = HTTPError(update.LATEST_URL, code, "rate limit exceeded", {}, None)
+    asked = []
+
+    def landed(url: str) -> str:
+        asked.append(url)
+        return "https://github.com/samayc16/plexamp-tui/releases/tag/v0.2.0"
+
+    monkeypatch.setattr(update, "_landing_url", landed)
+    assert update.latest() == Release("0.2.0")
+    assert asked == ["https://github.com/samayc16/plexamp-tui/releases/latest"]
+    monkeypatch.setattr(
+        update, "_landing_url", lambda _url: "https://github.com/samayc16/plexamp-tui/releases"
+    )
+    assert update.latest() is None  # where the link leads when there's no release yet
+
+
+def test_the_release_link_is_followed_without_fetching_the_page(monkeypatch) -> None:
+    seen = {}
+
+    class Response:
+        url = "https://github.com/samayc16/plexamp-tui/releases/tag/v0.2.0"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None: ...
+
+    def urlopen(request, timeout, context):
+        seen.update(request=request, timeout=timeout)
+        return Response()
+
+    monkeypatch.setattr(update, "urlopen", urlopen)
+    assert update._landing_url(update.LATEST_PAGE) == Response.url
+    assert seen["request"].get_method() == "HEAD" and seen["timeout"] == 3
+    assert seen["request"].header_items() == [("User-agent", f"plexamp-tui/{__version__}")]
+
+
 # ── at most once a day ──
 def test_the_check_asks_github_at_most_once_a_day(github) -> None:
     assert update.check(now=1000) == Release("0.2.0")

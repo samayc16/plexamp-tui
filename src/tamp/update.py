@@ -1,4 +1,5 @@
-"""Is there a newer tamp? One anonymous GET to GitHub's API, at most once a day.
+"""Is there a newer tamp? One anonymous GET to GitHub's API, at most once a day (and a look at
+where its "latest release" link leads, when the API won't answer).
 
 The app asks in the background: never in --demo and never for a dev install, and `tamp status`
 and the other small commands never ask at all. `"check_updates": false` in config.json or
@@ -22,6 +23,7 @@ from tamp import __version__, config
 
 REPO = "samayc16/plexamp-tui"
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"  # skips pre-releases: edge
+LATEST_PAGE = f"https://github.com/{REPO}/releases/latest"  # leads to that release's page
 DOWNLOAD_URL = f"https://github.com/{REPO}/releases/download"
 GIT_URL = f"git+https://github.com/{REPO}"
 UPDATE_FILE = config.STATE_DIR / "update.json"
@@ -93,6 +95,13 @@ def _get(url: str) -> bytes:
         return response.read(MAX_RESPONSE_BYTES)
 
 
+def _landing_url(url: str) -> str:
+    """Where a link leads: as anonymous as _get, and without fetching the page there."""
+    request = Request(url, headers={"User-Agent": USER_AGENT}, method="HEAD")
+    with urlopen(request, timeout=TIMEOUT_S, context=_tls()) as response:
+        return response.url
+
+
 def latest() -> Release | None:
     """The newest numbered release on GitHub; None when there isn't one yet. Raises when the
     network or GitHub fails."""
@@ -101,7 +110,9 @@ def latest() -> Release | None:
     except HTTPError as e:
         if e.code == 404:  # the repository has no release yet
             return None
-        raise
+        # Most likely its limit of 60 requests an hour per address, which a whole office shares.
+        # The website has no such limit: its link leads to …/releases/tag/v0.2.0.
+        return Release.named(_landing_url(LATEST_PAGE).rpartition("/")[2])
     if not isinstance(data, dict) or data.get("draft") or data.get("prerelease"):
         return None
     release = Release.named(data.get("tag_name"))
