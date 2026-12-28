@@ -222,7 +222,7 @@ Ideas, roughly in order. Issues and PRs are very welcome.
 
 **Testing:**
 - Unit and UI tests cover the queue and Up Next, lyrics, themes, the search and drag behaviour, playback (with a real mpv, including the gapless hand-offs) and the remote-control protocol (against a stub player).
-- They run on Ubuntu (the latest, and 24.04 for its older mpv) and macOS for every push.
+- They run on Ubuntu (the latest, and 24.04 for its older mpv) and macOS for every push to `main` and every pull request. A release needs the Ubuntu ones, run on the very wheel it publishes too.
 - Day to day it's used on macOS with a Plex server and Plexamp on an iPhone. Linux should work the same (it's Python and mpv), and reports are welcome.
 
 ## Contributing
