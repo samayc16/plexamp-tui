@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
+from itertools import islice
 from typing import ClassVar
 
 from rich.cells import cell_len
@@ -16,6 +18,7 @@ from textual.message import Message
 from textual.screen import Screen
 from textual.widgets import Static
 
+from tamp.config import Config
 from tamp.lrc import Lyrics, Word
 from tamp.models import Playback, Track
 from tamp.queue import Queue
@@ -24,7 +27,16 @@ from tamp.ui.fmt import duration, fit
 
 BAR_FULL, BAR_EMPTY, KNOB = "━", "─", "●"
 LYRIC_LEAD_MS = 250  # land just before the line so you hear it start
+PANEL_WIDTH = Config.panel_width  # with its edge
+PANEL_MIN = 26
+EDGE_WIDTH = 3
+EDGE_STEP = 4  # columns per < or >
+PLAYER_WIDTH = 70  # the full-screen player's left half, where there's room
+PLAYER_MIN = 24  # columns either half keeps
 LYRIC_META = "tamp_lyric_ms"  # a private tag, not Textual's @click: that would style lines as links
+QUEUE_META = "tamp_queue_position"
+WHEEL_ROWS = 3
+NO_LYRICS = "no lyrics for this track"
 
 
 def lyric_seek(event: events.Click) -> int | None:
@@ -157,6 +169,38 @@ def lyrics_text(lyrics: Lyrics, position_ms: int, height: int, width: int, big: 
     return text
 
 
+def _queue_rows(queue: Queue) -> Iterator[tuple[str, int]]:
+    """What's still to play: headings ("up next", 0) and tracks ("", their place in the queue)."""
+    first = queue.current + 1
+    source = f" · {queue.source}" if queue.source else ""
+    if queue.up_next:
+        yield "up next", 0
+        yield from (("", first + n) for n in range(len(queue.up_next)))
+    if queue.rest:
+        yield (f"then{source}" if queue.up_next else f"up next{source}"), 0
+        yield from (("", first + queue.queued + n) for n in range(len(queue.rest)))
+
+
+def queue_length(queue: Queue) -> int:
+    """How many rows `queue_text` has, headings included."""
+    return len(queue.upcoming) + bool(queue.up_next) + bool(queue.rest)
+
+
+def queue_text(queue: Queue, first: int, height: int, width: int) -> Text:
+    """`height` rows of what's still to play, from row `first`."""
+    text = Text()
+    for heading, position in islice(_queue_rows(queue), first, first + height):
+        if heading:
+            text.append(fit(heading, width).rstrip() + "\n", style=f"bold {fmt.DIM}")
+            continue
+        track = queue.tracks[position]
+        row = Text.assemble((track.title, fmt.FG), (f"  {track.artist}", fmt.DIM))
+        row.truncate(width, overflow="ellipsis")
+        row.stylize(Style(meta={QUEUE_META: position}))  # double-click plays it (see SongPane)
+        text.append_text(row).append("\n")
+    return text
+
+
 def status_line(state: Playback, queue: Queue, device: str, sleep_at: float | None, loudness: bool) -> Text:
     icon = ("⏸ paused", fmt.YELLOW) if state.paused or not state.track else ("▶ playing", fmt.GREEN)
     repeat = {"off": "", "all": "  ⟳ all", "one": "  ⟳ one"}.get(queue.repeat, "")
@@ -196,7 +240,111 @@ def track_info(state: Playback, width: int, queued: Track | None = None) -> Text
     )
 
 
+class PanelEdge(Static):
+    """The line between two parts of the screen. Drag it to give one more room; double-click to
+    put it back."""
+
+    class Moved(Message):
+        """It was dragged to this column. `done`: and let go."""
+
+        def __init__(self, x: int, done: bool) -> None:
+            super().__init__()
+            self.x, self.done = x, done
+
+    class Reset(Message):
+        pass
+
+    _grabbed: int | None = None  # which of its columns the mouse holds
+    _moved = False
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        if event.button == 1:
+            self._grabbed, self._moved = event.screen_x - self.region.x, False
+            self.capture_mouse()
+            self.add_class("dragging")
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        if self._grabbed is not None:
+            self._moved = True
+            self.post_message(self.Moved(event.screen_x - self._grabbed, done=False))
+
+    def on_mouse_up(self, event: events.MouseUp) -> None:
+        if self._grabbed is None:
+            return
+        grabbed, self._grabbed = self._grabbed, None
+        self.release_mouse()
+        self.remove_class("dragging")
+        if self._moved:  # a plain click changes nothing
+            self.post_message(self.Moved(event.screen_x - grabbed, done=True))
+
+    def on_click(self, event: events.Click) -> None:
+        if event.chain == 2 and not self._moved:
+            self.post_message(self.Reset())
+
+
+class SongPane(Static):
+    """Lyrics or the queue, in the room it has. The wheel scrolls the queue; a double-click plays
+    from there."""
+
+    class PlayQueued(Message):
+        """A song in the queue was double-clicked."""
+
+        def __init__(self, position: int) -> None:
+            super().__init__()
+            self.position = position
+
+    _queue: Queue | None = None  # while that's what it shows
+    _first = 0  # the row on top
+    _scrolled_during = -1  # the song (its place in the queue) it was scrolled during
+
+    def show_lyrics(self, lyrics: Lyrics, position_ms: int) -> None:
+        self._queue = None
+        room = max(4, self.size.height)
+        body = lyrics_text(lyrics, position_ms, room - 1, max(10, self.size.width))
+        self.update(Text("lyrics\n", style=f"bold {fmt.DIM}") + body)
+
+    def show_big_lyrics(self, lyrics: Lyrics, position_ms: int) -> None:
+        self._queue = None
+        rows, width = max(4, self.size.height // 2), max(10, self.size.width - 2)
+        self.update(lyrics_text(lyrics, position_ms, rows, width, big=True))
+
+    def show_queue(self, queue: Queue) -> None:
+        self._queue = queue
+        if not queue.upcoming:
+            self.update(Text(queue.source or "nothing up next", style=fmt.DIM))
+            return
+        if self._scrolled_during != queue.current:  # another song: back to the top
+            self._first, self._scrolled_during = 0, queue.current
+        height = max(4, self.size.height)
+        self._first = max(0, min(self._first, queue_length(queue) - height))
+        self.update(queue_text(queue, self._first, height, max(10, self.size.width)))
+
+    def show_text(self, text: str) -> None:
+        self._queue = None
+        self.update(Text(text, style=fmt.DIM))
+
+    def _scroll(self, rows: int) -> None:
+        if self._queue is not None:
+            self._first += rows
+            self.show_queue(self._queue)
+
+    def on_mouse_scroll_down(self) -> None:
+        self._scroll(WHEEL_ROWS)
+
+    def on_mouse_scroll_up(self) -> None:
+        self._scroll(-WHEEL_ROWS)
+
+    def on_click(self, event: events.Click) -> None:
+        position = event.style.meta.get(QUEUE_META) if event.style else None
+        if position is not None and event.chain == 2:
+            self.post_message(self.PlayQueued(position))
+
+
 class NowPlaying(Vertical):
+    """The panel: art, the song, and under it its lyrics or the queue."""
+
+    show_lyrics = True
+
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self.state = Playback()
@@ -211,7 +359,13 @@ class NowPlaying(Vertical):
         yield Static("", id="np-info")
         yield ProgressLine("", id="np-progress")
         yield Static("", id="np-status")
-        yield Static("", id="np-below")
+        yield SongPane("", id="np-below")
+
+    def art_size(self) -> int:
+        """Rows of art (each is two pixels, so it's twice as many columns): as wide as the panel,
+        while at least a third of a tall one stays for lyrics or the queue."""
+        width, height = self.size
+        return max(5, min((width - 4) // 2, height - 20, max(17, height * 2 // 3 - 11)))
 
     def set_art(self, art: Text | None) -> None:
         self.query_one("#np-art", Static).update(art or Text())
@@ -228,28 +382,11 @@ class NowPlaying(Vertical):
         self.query_one("#np-status", Static).update(
             status_line(self.state, self.queue, self.device, self.sleep_at, self.loudness)
         )
-        self.query_one("#np-below", Static).update(self._below(width))
-
-    def _below(self, width: int) -> Text:
-        height = max(3, self.size.height - 22)
-        if self.lyrics and self.lyrics.lines:
-            return Text.assemble(("lyrics\n", f"bold {fmt.DIM}")) + lyrics_text(
-                self.lyrics, self.state.position_ms, height, width
-            )
-        upcoming = self.queue.upcoming[:height]
-        if not upcoming:
-            return Text(self.queue.source, style=fmt.DIM)
-        text = Text.assemble(
-            (
-                f"up next · {self.queue.source}\n"
-                if self.queue.source and not self.queue.queued
-                else "up next\n",
-                f"bold {fmt.DIM}",
-            )
-        )
-        for t in upcoming:
-            text.append(fit(f"{t.title} · {t.artist}", width) + "\n", style=fmt.FG)
-        return text
+        below = self.query_one("#np-below", SongPane)
+        if self.show_lyrics and self.lyrics and self.lyrics.lines:
+            below.show_lyrics(self.lyrics, self.state.position_ms)
+        else:
+            below.show_queue(self.queue)
 
 
 class LyricsView(Static):
@@ -268,7 +405,8 @@ class LyricsView(Static):
 
 
 class PlayerScreen(Screen):
-    """Big art on the left, large synced lyrics on the right (F)."""
+    """Big art on the left, large synced lyrics on the right (F). Under the song: the queue, or the
+    lyrics with the queue on the right, or nothing and bigger art."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape,F,q", "app.pop_screen", "back"),
@@ -280,6 +418,10 @@ class PlayerScreen(Screen):
         Binding("plus,equals_sign", "app.volume(5)", "vol+", show=False),
         Binding("minus", "app.volume(-5)", "vol-", show=False),
         Binding("asterisk", "app.like_playing", "like", show=False),
+        Binding("x", "swap", "swap lyrics and queue", show=False),
+        Binding("l", "under_song", "queue under the song", show=False),
+        Binding("less_than_sign", "divide(-1)", "divider left", show=False),
+        Binding("greater_than_sign", "divide(1)", "divider right", show=False),
     ]
 
     def compose(self) -> ComposeResult:
@@ -289,21 +431,72 @@ class PlayerScreen(Screen):
                 yield Static("", id="fp-info")
                 yield ProgressLine("", id="fp-progress")
                 yield Static("", id="fp-status")
-            yield Static("", id="fp-lyrics")
-        hint = "  esc back · space pause · n / p next / previous · ← → seek · + - volume · * like"
+                yield SongPane("", id="fp-below")
+            yield PanelEdge("", id="fp-edge")
+            yield SongPane("", id="fp-lyrics")
+        hint = (
+            "  esc back · space pause · n p next / previous · ← → seek · + - volume · * like"
+            " · l queue · x swap · < > size"
+        )
         yield Static(Text(hint, style=fmt.DIM), id="fp-hint")
 
+    @property
+    def under(self) -> str:
+        """What's under the song: "queue", "lyrics" or "" (nothing)."""
+        side = self.app.cfg.player_side
+        return side if side in ("queue", "lyrics", "") else "queue"
+
     def on_mount(self) -> None:
-        self.call_after_refresh(self.app.refresh_art)  # art needs the laid-out size
+        self._arrange()
 
     def on_resize(self) -> None:
-        self.call_after_refresh(self.app.refresh_art)
+        if self.query("#fp-below"):  # composed yet?
+            self._arrange()
+
+    def _arrange(self, width: int | None = None) -> int:
+        """Lay it out with `width` columns for the left half (what you chose, if not given), or as
+        near as leaves the other half some; returns how many it got."""
+        room = self.size.width - 2 * 2 - EDGE_WIDTH  # the padding on both sides
+        if width is None:
+            width = self.app.cfg.player_width or min(PLAYER_WIDTH, room // 2)
+        width = max(min(PLAYER_MIN, room // 2), min(width, room - PLAYER_MIN))
+        self.query_one("#fp-left").styles.width = width
+        self.query_one("#fp-below").display = bool(self.under)
+        self.call_after_refresh(self._redraw)  # the art and the lists need the laid-out size
+        return width
+
+    def _redraw(self) -> None:
+        self.app.refresh_art()
+        self.call_after_refresh(self.app.redraw)
+
+    def on_panel_edge_moved(self, event: PanelEdge.Moved) -> None:
+        width = self._arrange(event.x - self.query_one("#fp-left").region.x)
+        if event.done:
+            self.app.remember(player_width=width)
+
+    def on_panel_edge_reset(self) -> None:
+        self.app.remember(player_width=0)
+        self._arrange()
+
+    def action_divide(self, direction: int) -> None:
+        now = self.query_one("#fp-left").outer_size.width
+        self.app.remember(player_width=self._arrange(now + direction * EDGE_STEP))
+
+    def action_swap(self) -> None:
+        self.app.remember(player_side="queue" if self.under == "lyrics" else "lyrics")
+        self._arrange()
+
+    def action_under_song(self) -> None:
+        self.app.remember(player_side="" if self.under else "queue")
+        self._arrange()
 
     def art_size(self) -> int:
         """Rows of art that fit (each row is two pixels; width is twice the rows)."""
-        left = self.query_one("#fp-left")
         # leave room below for title, artist, album, format, progress, status and where it plays
-        return max(6, min(left.size.width // 2 - 1, self.size.height - 14))
+        room = self.size.height - 14
+        if self.under:
+            room -= max(6, self.size.height // 4)
+        return max(6, min(self.query_one("#fp-left").size.width // 2 - 1, room))
 
     def set_art(self, art: Text | None) -> None:
         self.query_one("#fp-art", Static).update(art or Text())
@@ -316,21 +509,17 @@ class PlayerScreen(Screen):
         if state.track:
             self.query_one(ProgressLine).show(state.position_ms, state.duration_ms or state.track.duration_ms)
         self.query_one("#fp-status", Static).update(status_line(state, queue, device, sleep_at, loudness))
-        pane = self.query_one("#fp-lyrics", Static)
-        if lyrics and lyrics.lines:
-            pane.update(
-                lyrics_text(
-                    lyrics,
-                    state.position_ms,
-                    max(4, pane.size.height // 2),
-                    max(10, pane.size.width - 2),
-                    big=True,
-                )
-            )
+        left, right = self.query_one("#fp-below", SongPane), self.query_one("#fp-lyrics", SongPane)
+        found = lyrics if lyrics and lyrics.lines else None
+        if self.under == "lyrics":
+            right.show_queue(queue)
+            left.show_lyrics(found, state.position_ms) if found else left.show_text(NO_LYRICS)
+        elif found:
+            right.show_big_lyrics(found, state.position_ms)
+            left.show_queue(queue)
+        elif queue.upcoming:  # no lyrics: the queue gets the big half, not both
+            right.show_queue(queue)
+            left.show_text("")
         else:
-            upcoming = queue.upcoming[: max(3, pane.size.height - 2)]
-            text = Text.assemble(("up next\n\n", f"bold {fmt.DIM}"))
-            for t in upcoming:
-                text.append(f"{t.title}", style=fmt.FG)
-                text.append(f"  {t.artist}\n", style=fmt.DIM)
-            pane.update(text if upcoming else Text("no lyrics for this track", style=fmt.DIM))
+            right.show_text(NO_LYRICS)
+            left.show_queue(queue)

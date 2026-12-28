@@ -63,11 +63,22 @@ Screen {
     padding: 1 2;
 }
 
-#np {
-    width: 42;
-    background: $t-bg;  /* explicit, so pop-ups dim it evenly */
+/* the line and the gap beside it: three columns to grab */
+PanelEdge {
+    width: 3;
+    height: 1fr;
+    background: $t-bg;
     border-left: solid $t-line;
-    padding: 1 1 0 2;
+}
+
+PanelEdge:hover, PanelEdge.dragging {
+    border-left: heavy $t-highlight;
+}
+
+#np {
+    width: 39;
+    background: $t-bg;  /* explicit, so pop-ups dim it evenly */
+    padding: 1 1 0 0;
 }
 
 #np-art {
@@ -207,8 +218,12 @@ ContextMenu {
 
 #fp-left {
     width: 1fr;
-    max-width: 70;
     padding-right: 3;
+}
+
+#fp-below {
+    margin-top: 1;
+    height: 1fr;
 }
 
 #fp-art {
@@ -228,8 +243,7 @@ ContextMenu {
 #fp-lyrics {
     width: 1fr;
     height: 1fr;
-    padding: 2 2 0 2;
-    border-left: solid $t-line;
+    padding: 2 2 0 0;
 }
 
 #fp-hint {

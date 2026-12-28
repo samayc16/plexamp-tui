@@ -102,8 +102,14 @@ HELP: list[tuple[str, list[tuple[str, str]]]] = [
     (
         "Views and devices",
         [
-            ("F", "full-screen player with big art and lyrics"),
+            ("F", "full-screen player with big art, lyrics and the queue"),
             ("L", "lyrics, full size"),
+            ("x", "swap: lyrics in the middle and queue on the side, or the other way round"),
+            ("l", "side panel: lyrics or the queue"),
+            ("double-click · wheel", "(a queue beside lyrics) play from there · scroll"),
+            ("< · >", "move the line beside the panel: wider · narrower"),
+            ("drag that line", "the same; double-click it to put it back"),
+            ("x · l · < > · drag", "(in F) swap · queue on / off, for bigger art · resize"),
             ("o", "play on: this computer, Plexamp, your phone…"),
             ("z · v", "sleep timer · loudness leveling"),
             ("T", "theme: built-ins, your own, or auto (colours from the album art)"),

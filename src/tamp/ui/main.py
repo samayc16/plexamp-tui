@@ -22,7 +22,19 @@ from tamp.ui import fmt, pages
 from tamp.ui.browser import Browser, Entry, Page
 from tamp.ui.commands import Commands
 from tamp.ui.menus import HelpScreen
-from tamp.ui.nowplaying import LyricsView, NowPlaying, PlayerScreen
+from tamp.ui.nowplaying import (
+    EDGE_STEP,
+    EDGE_WIDTH,
+    PANEL_MIN,
+    PANEL_WIDTH,
+    LyricsView,
+    NowPlaying,
+    PanelEdge,
+    PlayerScreen,
+)
+
+PANEL_FROM = 100  # columns: a narrower terminal has no room for the panel
+CENTER_MIN = 36  # what the list keeps, however wide the panel is made
 
 
 class MainScreen(Commands, Screen):
@@ -36,6 +48,10 @@ class MainScreen(Commands, Screen):
         Binding("m", "menu", "menu"),
         Binding("F", "full_player", "player"),
         Binding("L", "lyrics", "lyrics"),
+        Binding("x", "swap", "swap lyrics and queue", show=False),
+        Binding("l", "panel_lyrics", "panel lyrics", show=False),
+        Binding("less_than_sign", "panel_size(1)", "wider panel", show=False),
+        Binding("greater_than_sign", "panel_size(-1)", "narrower panel", show=False),
         Binding("o", "app.choose_output", "play on"),
         Binding("question_mark", "help", "help"),
         Binding("q", "app.quit", "quit"),
@@ -78,6 +94,7 @@ class MainScreen(Commands, Screen):
         self.pages: list[Page] = []
         self.showing_lyrics = False
         self._search_timer: Timer | None = None
+        self._panel_timer: Timer | None = None
         self._queue_key: tuple = ()
 
     @property
@@ -103,6 +120,7 @@ class MainScreen(Commands, Screen):
                 yield Input(placeholder="search artists, albums, tracks, playlists…", id="search")
                 yield Browser(markup=False, id="browser")
                 yield LyricsView("", id="lyrics")
+            yield PanelEdge("", id="np-edge")
             yield NowPlaying(id="np")
         yield Footer()
 
@@ -131,9 +149,69 @@ class MainScreen(Commands, Screen):
         )
 
     def on_resize(self) -> None:
-        self.query_one("#np").display = self.size.width >= 100
+        self.query_one("#np").display = self.query_one("#np-edge").display = self.size.width >= PANEL_FROM
         self.query_one("#nav").display = self.size.width >= 70
+        self.fit_panel(self.tamp.cfg.panel_width)
         self.render_page()
+
+    # ── the now-playing panel ──
+    def fit_panel(self, width: int) -> int:
+        """Give the panel (with its edge) this many columns, or as near as leaves the list some;
+        returns how many it got."""
+        nav = self.query_one("#nav")
+        widest = self.size.width - (nav.outer_size.width or 21) - CENTER_MIN
+        width = max(PANEL_MIN, min(width, widest))
+        self.query_one("#np").styles.width = width - EDGE_WIDTH
+        if self._panel_timer is None:  # a drag moves it many times a second
+            self._panel_timer = self.set_timer(0.05, self._panel_resized)
+        return width
+
+    def _panel_resized(self) -> None:
+        self._panel_timer = None
+        if self.page:
+            self.page.highlighted = self.query_one("#browser", Browser).highlighted or 0
+            self.render_rows(self.page)
+        self.tamp.refresh_art()
+        self.call_after_refresh(self.tick)  # the art's size decides how many rows of lyrics fit
+
+    def on_panel_edge_moved(self, event: PanelEdge.Moved) -> None:
+        width = self.fit_panel(self.size.width - event.x)
+        if event.done:
+            self.tamp.remember(panel_width=width)
+
+    def on_panel_edge_reset(self) -> None:
+        self.fit_panel(PANEL_WIDTH)
+        self.tamp.remember(panel_width=PANEL_WIDTH)
+
+    def _has_panel(self) -> bool:
+        shown = self.query_one("#np").display
+        if not shown:
+            self.notify(f"the side panel needs a terminal at least {PANEL_FROM} columns wide")
+        return shown
+
+    def action_panel_size(self, direction: int) -> None:
+        if not self._has_panel():
+            return
+        now = self.query_one("#np").outer_size.width + EDGE_WIDTH
+        self.tamp.remember(panel_width=self.fit_panel(now + direction * EDGE_STEP))
+
+    def action_panel_lyrics(self) -> None:
+        """Lyrics or the queue in the panel. Lyrics in the middle move over instead."""
+        if not self._has_panel():
+            return
+        on = self.showing_lyrics or not self.tamp.cfg.panel_lyrics
+        self.tamp.remember(panel_lyrics=on)
+        self.show_lyrics(False)
+        self.tick()
+        self.notify(f"side panel: {'lyrics' if on else 'the queue'}")
+
+    async def action_swap(self) -> None:
+        """Lyrics in the middle with the queue in the panel, or the other way round."""
+        if not self.showing_lyrics:
+            self.show_lyrics(True)
+            return
+        self.tamp.remember(panel_lyrics=True)
+        await self.open_section("queue")
 
     # ── pages ──
     @property
@@ -144,6 +222,12 @@ class MainScreen(Commands, Screen):
         page = self.page
         if page is None:
             return
+        self.render_rows(page)
+        crumb = " › ".join(p.title for p in self.pages)
+        self.query_one("#crumb", Static).update(Text(f" {crumb}", style=f"bold {fmt.PINK}"))
+        self._show_header(page)
+
+    def render_rows(self, page: Page) -> None:
         browser = self.query_one("#browser", Browser)
         width = self.row_width(browser)
         now = self.tamp.now_track
@@ -161,9 +245,6 @@ class MainScreen(Commands, Screen):
         browser.add_options(rows)
         if browser.option_count:
             browser.highlighted = min(page.highlighted, browser.option_count - 1)
-        crumb = " › ".join(p.title for p in self.pages)
-        self.query_one("#crumb", Static).update(Text(f" {crumb}", style=f"bold {fmt.PINK}"))
-        self._show_header(page)
 
     @staticmethod
     def row_width(browser: Browser) -> int:
@@ -456,11 +537,14 @@ class MainScreen(Commands, Screen):
         self.show_lyrics(not self.showing_lyrics)
 
     def show_lyrics(self, on: bool) -> None:
+        """Lyrics in the middle. The panel shows the queue meanwhile, not the same lyrics twice."""
+        if on == self.showing_lyrics:
+            return
         self.showing_lyrics = on
         self.query_one("#browser").display = not on
         self.query_one("#lyrics").display = on
-        if on:
-            self.tick()
+        self.tick()
+        self.call_after_refresh(self.tick)  # with the room it turned out to have, paused or not
 
     # ── updates from the app ──
     def restyle(self) -> None:
@@ -478,6 +562,7 @@ class MainScreen(Commands, Screen):
         app = self.tamp
         np.state, np.queue, np.lyrics = app.player.live, app.player.queue, app.current_lyrics
         np.device, np.sleep_at, np.loudness = app.device_name, app.player.sleep_at, app.loudness
+        np.show_lyrics = app.cfg.panel_lyrics and not self.showing_lyrics
         np.refresh_view()
         if self.showing_lyrics:
             track = np.state.track

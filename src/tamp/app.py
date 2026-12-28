@@ -27,7 +27,7 @@ from tamp.ui import fmt, theme
 from tamp.ui.commands import guarded
 from tamp.ui.main import MainScreen
 from tamp.ui.menus import Choose
-from tamp.ui.nowplaying import NowPlaying, PlayerScreen, Seek, lyric_seek
+from tamp.ui.nowplaying import NowPlaying, PlayerScreen, Seek, SongPane, lyric_seek
 from tamp.ui.signin import LoadingScreen, PickScreen, PinScreen, SignInScreen, server_rows, user_rows
 from tamp.ui.updates import Updates
 
@@ -373,10 +373,10 @@ class TampApp(Updates, App):
             main.refresh_queue_page()
 
     def _main(self) -> MainScreen | None:
-        """The main screen once its widgets are there: a tick or the art can come before that, and
-        the screen draws itself when it's ready."""
+        """The main screen once its widgets are there, the panel's own included (they come last): a
+        tick or the art can come before that, and the screen draws itself when it's ready."""
         main = next((s for s in self.screen_stack if isinstance(s, MainScreen)), None)
-        return main if main is not None and main.query(NowPlaying) else None
+        return main if main is not None and main.query("#np-below") else None
 
     @work(group="extras", exclusive=True)
     async def load_track_extras(self, track: Track) -> None:
@@ -400,16 +400,22 @@ class TampApp(Updates, App):
             await self.auto_theme(track, image)
         self._dirty = True
 
+    def _full_player(self) -> PlayerScreen | None:
+        """The full-screen player while it's open, once its widgets are there."""
+        screen = self.screen
+        return screen if isinstance(screen, PlayerScreen) and screen.query("#fp-below") else None
+
     def refresh_art(self) -> None:
         """Draw the playing track's art at the size each view has room for."""
         main = self._main()
         if main is not None:
             np = main.query_one(NowPlaying)
-            rows = max(5, min((np.size.width - 4) // 2, np.size.height - 20))  # leave room for lyrics
+            rows = np.art_size()
             np.set_art(art.render(self._art, rows * 2, rows) if self._art else None)
-        if isinstance(self.screen, PlayerScreen) and self.screen.query("#fp-left"):  # composed yet?
-            rows = self.screen.art_size()
-            self.screen.set_art(art.render(self._art, rows * 2, rows) if self._art else None)
+        full = self._full_player()
+        if full is not None:
+            rows = full.art_size()
+            full.set_art(art.render(self._art, rows * 2, rows) if self._art else None)
 
     def _tick(self) -> None:
         if self.player is None or not (self._dirty or not self.player.state.paused):
@@ -418,11 +424,17 @@ class TampApp(Updates, App):
         main = self._main()
         if main is not None:
             main.tick()
-        if isinstance(self.screen, PlayerScreen) and self.screen.query("#fp-left"):
+        full = self._full_player()
+        if full is not None:
             p = self.player
-            self.screen.refresh_view(
+            full.refresh_view(
                 p.live, p.queue, self.current_lyrics, self.device_name, p.sleep_at, self.loudness
             )
+
+    def redraw(self) -> None:
+        """Draw what moves now, also while paused."""
+        self._dirty = True
+        self._tick()
 
     def _follow_words(self) -> None:
         """Redraw as soon as another word is sung: the regular tick is slower than most words."""
@@ -485,6 +497,14 @@ class TampApp(Updates, App):
         if (position := lyric_seek(event)) is not None:
             self.run_worker(self.action_seek_to(position), group="seek", exclusive=True)
 
+    def on_song_pane_play_queued(self, message: SongPane.PlayQueued) -> None:
+        self.run_worker(self.play_queued(message.position), group="seek", exclusive=True)
+
+    @guarded
+    async def play_queued(self, position: int) -> None:
+        if self.player:
+            await self.player.jump(position)
+
     def on_seek(self, message: Seek) -> None:
         """The progress bar was clicked or dragged (side panel or full-screen player)."""
         self.run_worker(self.seek_fraction(message.fraction), group="seek", exclusive=True)
@@ -524,6 +544,11 @@ class TampApp(Updates, App):
         self.cfg = replace(self.cfg, loudness_leveling=self.loudness)
         config.save(self.cfg)
         self.notify(f"loudness leveling {'on' if self.loudness else 'off'} (from the next track)")
+
+    def remember(self, **settings: object) -> None:
+        """Change settings for this session and the next ones."""
+        self.cfg = replace(self.cfg, **settings)  # type: ignore[arg-type]
+        config.save(self.cfg)
 
     @guarded
     async def choose_output(self) -> None:

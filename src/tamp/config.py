@@ -43,6 +43,12 @@ class Config:
     check_updates: bool = True  # ask GitHub, at most daily, whether there's a newer release
     # while it runs, Plexamp and other tamps can control this one from anywhere, through plex.tv
     remote_control: bool = True
+    panel_width: int = 42  # columns for the now-playing panel, as far as the terminal has room
+    panel_lyrics: bool = True  # lyrics in that panel; without them it shows the queue
+    # the full-screen player: columns for its left half (0: its own choice), and what's under the
+    # song there: "queue", "lyrics" (with the queue on the right) or "" (nothing, and bigger art)
+    player_width: int = 0
+    player_side: str = "queue"
 
     @property
     def signed_in(self) -> bool:

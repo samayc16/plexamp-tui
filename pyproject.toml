@@ -1,6 +1,6 @@
 [project]
 name = "plexamp-tui"
-version = "0.2.1"
+version = "0.3.0"
 description = "A keyboard-driven Plex music player for the terminal: local gapless playback or remote control"
 readme = "README.md"
 license = "MIT"
