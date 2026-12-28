@@ -8,7 +8,7 @@
 > [!WARNING]
 > **AI-assisted.** Most of the code was written by an AI assistant (Claude), with me steering, testing on my own setup and reviewing every change. It has an automated test suite and has been through security-minded reviews (see [How it works](#how-it-works)), but it hasn't had the scrutiny a hand-written project gets. The code is small and readable; please read it before trusting it. tamp is not affiliated with or endorsed by Plex.
 
-![tamp controlling Plexamp on an iPhone: Tame Impala's Currents, synced lyrics, colours taken from the album art](docs/screenshots/hero.png)
+![Three tamp windows: Tame Impala's Currents in front, The Weeknd and Kid Cudi behind it, each in the colours of its album art](docs/screenshots/tamp.png)
 
 ## Why
 
@@ -19,7 +19,7 @@ I spend my working day in a terminal and like to stay in flow there. I usually l
 **Remote control** (`o`, "Play on")
 - Control Plexamp on your phone, desktop or headless box: play, pause, skip, seek, volume, and queue anything.
 - It shows that device's *real* queue, the one you started on the phone, and keeps the lyrics in time. You can add to that queue and jump around in it.
-- From anywhere, not just on the same Wi-Fi: your phone on cellular, or tamp in an SSH session at work. Commands go through plex.tv, the way Plexamp's own remote works away from home.
+- From anywhere, not just on the same Wi-Fi: your phone on cellular, or tamp in an SSH session at work. A few things need the same network: see [what works where](#what-works-where).
 - tamp is a player too: Plexamp on your phone, or tamp on another computer, can control it the same way.
 - When a player can't be controlled, tamp still follows along: now playing, art and lyrics.
 
@@ -60,28 +60,32 @@ I spend my working day in a terminal and like to stay in flow there. I usually l
 
 ## Screenshots
 
-Everything here is my real library, playing on my iPhone or through mpv on my Mac. With the *auto* theme, every screen takes its colours from the album that's playing.
+My real library, on my iPhone and on my Mac.
+
+**Your phone, from the terminal.** Its real queue and what it's playing, with the words lit as they're sung.
+
+![An iPhone's queue in tamp, with The Weeknd's Save Your Tears playing, and the same song in the full-screen player](docs/screenshots/phone.png)
+
+**Lyrics and the queue, where you want them.** Lyrics in the middle with the queue beside them (`x` swaps them), or the full-screen player (`F`) with the queue under the song. Click a song to jump to it.
+
+![Blinding Lights with its lyrics in the middle and the queue on the right; Arctic Monkeys in the full-screen player with a song picked in the queue](docs/screenshots/layouts.png)
+
+**Colours from the album.** The *auto* theme follows whatever is playing.
+
+![The full-screen player in the colours of four albums: Weezer, Kid Cudi, Tame Impala and The Weeknd](docs/screenshots/album-colours.png)
+
+**Or pick a theme** (`T`), previewed as you move through the list.
+
+![One screen in four themes: Catppuccin Latte, Solarized Dark, Tokyo Night and Gruvbox](docs/screenshots/four-themes.png)
+
+**Your library.** Home from your server's hubs, artist pages, and Up Next like Plexamp's.
+
+![The home page, Dominic Fike's artist page, and a queue with White Town and SZA in Up Next after Kid Cudi](docs/screenshots/library.png)
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/phone-queue.png" alt="The real queue of Plexamp on an iPhone, with the menu for a track: move to play next, move up or down, remove"><br>My phone's real queue, and the menu for a row (right-click or <code>m</code>). On a phone, tamp adds to the queue and jumps within it; moving and removing tracks there isn't supported yet. Colours from White Town's cover.</td>
-    <td width="50%"><img src="docs/screenshots/player.png" alt="The full-screen player following an iPhone: Weezer's blue album, synced lyrics with the sung line highlighted"><br><code>F</code>: the full-screen player, following my iPhone</td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/play-on.png" alt="The Play on picker listing this computer, an iPhone, a SHIELD TV and two Plexamps, over The Weeknd's After Hours"><br><code>o</code>: play here or on any of your players</td>
-    <td><img src="docs/screenshots/local.png" alt="Arctic Monkeys' Favourite Worst Nightmare playing on this computer with synced lyrics"><br>Playing here, through mpv</td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/up-next.png" alt="The queue: Kid Cudi playing, White Town and SZA in Up Next, then the rest of the album"><br>Up Next, like Plexamp's</td>
-    <td><img src="docs/screenshots/themes.png" alt="The theme picker previewing Catppuccin Latte over Dominic Fike's artist page"><br><code>T</code>: themes, previewed live as you move</td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/artist.png" alt="Dominic Fike's artist page: popular tracks and albums"><br>Artist pages</td>
-    <td><img src="docs/screenshots/home.png" alt="The home page: mixes for you, recently played and recently added"><br>Home, from your server's hubs</td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/signin.png" alt="The sign-in screen with a link, a QR code and a plex.tv/link code"><br>Sign in with a link, a QR code or a code</td>
-    <td><img src="docs/screenshots/help.png" alt="The searchable help screen"><br><code>?</code>: every key and mouse action, searchable</td>
+    <td width="50%"><img src="docs/screenshots/signin.png" alt="The sign-in screen with a link, a QR code and a plex.tv/link code"><br>Sign in with a link, a QR code or a code</td>
+    <td width="50%"><img src="docs/screenshots/keys.png" alt="The searchable help screen"><br><code>?</code>: every key and mouse action, searchable</td>
   </tr>
 </table>
 
@@ -140,10 +144,34 @@ Press `o` to choose where music plays. tamp finds players three ways: Plexamp on
 | **Plexamp on Android** | full while the app is running | same network |
 | **Plexamp on a Mac / PC** | full | same network, and *Remote Control* turned on in Plexamp's settings |
 | **Plexamp headless / Caldera** | full | same network |
-| **any of these, on another network** | play, pause, skip, its queue (see it, add to it, jump to any song in it), and play something new | the app playing on it |
+| **any of these, on another network** | most of it: see below | the app playing on it |
 | **tamp on another computer** | full, from anywhere | tamp running there |
 
-**Away from the player's network:** tamp sends each command to plex.tv, which hands it to the player over Plex's cloud. This is how Plexamp's own remote control reaches a device away from home. It works wherever both can reach plex.tv: your phone on cellular, an SSH session at work, no VPN or port forwarding. tamp uses it only when it can't reach the player directly, because directly the player answers back with its own queue. Through plex.tv nothing answers back, so what it plays comes from your server (as in follow mode), and so does its queue: Plexamp keeps that on the server, where tamp finds it by the track it's at. Adding to it changes it on the server and tells the player to reload it.
+### What works where
+
+Plexamp on your phone, controlled from tamp:
+
+| | same network | another network |
+|---|:---:|:---:|
+| see what's playing, with art and lyrics in time | ✅ | ✅ |
+| play, pause, next, previous | ✅ | ✅ |
+| see its real queue | ✅ | ✅ |
+| *Play next* and *Add to Up Next* | ✅ | ✅ |
+| jump to any song in its queue | ✅ | ✅ |
+| play something new | ✅ | ✅ while a song is playing; takes about 3 seconds |
+| move within a song | ✅ | ❌ only back to its start |
+| volume | ✅ | ❌ |
+| repeat | ✅ | ❌ |
+| *Play last*, and moving, removing, shuffling or clearing its queue | ❌ not yet | ❌ not yet |
+
+"Another network" is your phone on cellular, or tamp on a computer at work. It needs no VPN or port forwarding, but three things have to be true:
+- **Plexamp is open and playing**, or was a moment ago. iOS puts it to sleep when it isn't.
+- **Your phone reaches your Plex server.** If music won't play on that Wi-Fi without a VPN, tamp can't start any there either. (My office Wi-Fi is like that: with Tailscale on the phone, it works.)
+- **Both reach plex.tv.**
+
+The ❌ in the right column are Plex's limits: plex.tv passes on only the name of a command, not the details. Between two tamps, everything works from anywhere.
+
+**How it reaches another network:** tamp sends each command to plex.tv, which hands it to the player over Plex's cloud. This is how Plexamp's own remote control reaches a device away from home. It works wherever both can reach plex.tv: your phone on cellular, an SSH session at work, no VPN or port forwarding. tamp uses it only when it can't reach the player directly, because directly the player answers back with its own queue. Through plex.tv nothing answers back, so what it plays comes from your server (as in follow mode), and so does its queue: Plexamp keeps that on the server, where tamp finds it by the track it's at. Adding to it changes it on the server and tells the player to reload it.
 
 Plexamp takes only the name of a command that comes this way and drops the rest, such as which song. So to play something, tamp puts it next in the player's queue on the server, has the player reload the queue and skips to it. That's why it needs a song playing first, and why a song you jump to moves up to where you are. Two things have no such way round: the volume, and moving within a song (only back to its start). Use the player itself for those, or be on its network. Another tamp takes everything; its volume can't be read from afar, so the first `+` or `-` asks for a level, and later ones step from there.
 
