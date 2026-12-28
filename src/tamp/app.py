@@ -373,7 +373,10 @@ class TampApp(Updates, App):
             main.refresh_queue_page()
 
     def _main(self) -> MainScreen | None:
-        return next((s for s in self.screen_stack if isinstance(s, MainScreen)), None)
+        """The main screen once its widgets are there: a tick or the art can come before that, and
+        the screen draws itself when it's ready."""
+        main = next((s for s in self.screen_stack if isinstance(s, MainScreen)), None)
+        return main if main is not None and main.query(NowPlaying) else None
 
     @work(group="extras", exclusive=True)
     async def load_track_extras(self, track: Track) -> None:

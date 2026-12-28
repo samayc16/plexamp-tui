@@ -212,3 +212,21 @@ async def test_mpv_that_exits_at_start_says_so_at_once(tmp_path) -> None:
     with pytest.raises(MpvError, match=r"mpv exited at start \(code \d+\).*mpv_args"):
         await mpv.start()
     assert time.monotonic() - started < 3  # not the 5 s wait for a socket that won't come
+
+
+async def test_a_redraw_before_the_main_screen_is_there_waits_for_it(monkeypatch) -> None:
+    """Starting up, a tick or the art can come before the screen has its widgets."""
+    from tamp.app import TampApp
+    from tamp.ui.main import MainScreen
+
+    app = TampApp(demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause(0.3)
+        composed, bare = app._main(), MainScreen()  # bare: no widgets in it yet
+        with monkeypatch.context() as patch:
+            patch.setattr(TampApp, "screen_stack", property(lambda _self: [bare]))
+            app._dirty = True
+            app._tick()
+            app.refresh_art()
+            assert app._main() is None
+        assert composed is not None and app._main() is composed
