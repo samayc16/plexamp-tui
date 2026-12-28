@@ -585,6 +585,7 @@ class TampApp(Updates, App):
             output.on_error = self.player.on_error
             await self.player.use(output, resume=resume and output.controllable)
             self.device_name = self.shown_name(output.device)
+            device_id = output.device.id  # it may have come back under a new one
             if not output.controllable and not quiet:
                 self.notify(
                     "following this player: now playing and lyrics (it isn't reachable for remote control from here)",

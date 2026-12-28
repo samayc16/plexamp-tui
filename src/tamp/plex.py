@@ -10,7 +10,7 @@ import os
 import platform
 import socket
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlencode, urlparse
 from xml.etree import ElementTree
 
@@ -189,6 +189,13 @@ class PlayerInfo:
     device: Device
     urls: tuple[str, ...]  # where to reach its Companion API, most likely first
     relay: bool = False  # plex.tv can hand it commands from anywhere (it "provides" pubsub-player)
+    online: bool = True  # connected to plex.tv right now
+    seen: float = 0.0  # when it last connected there (epoch seconds)
+
+    def same_player(self, other: PlayerInfo) -> bool:
+        """Listed alike. Plexamp gets a new id each time it's reinstalled or signed in again, and
+        plex.tv keeps the old one."""
+        return (self.device.name, self.device.product) == (other.device.name, other.device.product)
 
 
 def players(token: str) -> list[PlayerInfo]:
@@ -200,8 +207,20 @@ def players(token: str) -> list[PlayerInfo]:
             continue
         urls = tuple(c.uri for c in sorted(r.connections, key=lambda c: (not c.local,)) if not c.relay)
         device = Device(id=r.clientIdentifier, name=r.name, product=r.product or "")
-        found.append(PlayerInfo(device, urls, relay="pubsub-player" in provides))
+        seen = r.lastSeenAt.timestamp() if r.lastSeenAt else 0.0
+        found.append(PlayerInfo(device, urls, "pubsub-player" in provides, bool(r.presence), seen))
     return found
+
+
+def _successor(info: PlayerInfo, listed: list[PlayerInfo]) -> PlayerInfo | None:
+    """The id a player that's gone from plex.tv has come back under."""
+    newer = [p for p in listed if p.online and p.seen > info.seen and p.same_player(info)]
+    return None if info.online else max(newer, key=lambda p: p.seen, default=None)
+
+
+def _outdated(info: PlayerInfo, listed: list[PlayerInfo]) -> bool:
+    """An id its player no longer goes by."""
+    return not info.online and any(p.seen > info.seen and p.same_player(info) for p in listed)
 
 
 def gdm_players() -> dict[str, PlayerInfo]:
@@ -289,20 +308,24 @@ def list_players(client_id: str, token: str, server: PlexServer) -> list[Device]
     on the LAN, and whatever is playing on the server right now (your phone, while it plays)."""
     found: dict[str, Device] = {}
     account_players = players(token)
-    known = {p.device.id for p in account_players}
     local = next((p for p in account_players if _identifies_as(LOCAL_PLAYER, p.device.id, client_id)), None)
     if local is not None:
         found[local.device.id] = Device(
             local.device.id, f"{local.device.name} (this computer)", local.device.product
         )
     for p in account_players:
-        found.setdefault(p.device.id, p.device)
-    for ident, p in gdm_players().items():
-        if ident in known or ident not in found:
-            found.setdefault(ident, p.device)
+        if not _outdated(p, account_players):
+            product = p.device.product if p.online else f"{p.device.product} · not connected".strip(" ·")
+            found.setdefault(p.device.id, replace(p.device, product=product))
+    offline = {p.device.id for p in account_players if not p.online}
+    for ident, p in gdm_players().items():  # answering here: not offline, whatever plex.tv says
+        found[ident] = replace(p.device, name=found[ident].name) if ident in found else p.device
+        offline.discard(ident)
+    playing = set()
     for item in server.sessions():
         if item.type == "track" and item.player is not None:
             pl = item.player
+            playing.add(pl.machineIdentifier)
             name = (
                 found[pl.machineIdentifier].name
                 if pl.machineIdentifier in found
@@ -312,7 +335,7 @@ def list_players(client_id: str, token: str, server: PlexServer) -> list[Device]
                 pl.machineIdentifier, name, f"{pl.product or ''} · playing now".strip(" ·")
             )
     found.pop(plexapi.X_PLEX_IDENTIFIER, None)  # tamp itself
-    return list(found.values())
+    return sorted(found.values(), key=lambda d: (d.id not in playing, d.id in offline))
 
 
 def output_for(device_id: str, client_id: str, token: str, server: PlexServer, library):
@@ -327,7 +350,8 @@ def output_for(device_id: str, client_id: str, token: str, server: PlexServer, l
     from tamp.companion import Relay
     from tamp.output import RemoteOutput
 
-    info = next((p for p in players(token) if p.device.id == device_id), None)
+    account_players = players(token)
+    info = next((p for p in account_players if p.device.id == device_id), None)
     listed_urls = info.urls if info else ()
     listed_hosts = {urlparse(u).hostname for u in listed_urls}
     routes = [(LOCAL_PLAYER, True), *((u, True) for u in listed_urls)]
@@ -346,6 +370,8 @@ def output_for(device_id: str, client_id: str, token: str, server: PlexServer, l
             companion = found
             break
         companion = companion or found  # reachable, but not trusted with the token: keep looking
+    if companion is None and info and (now := _successor(info, account_players)):
+        return output_for(now.device.id, client_id, token, server, library)
     device = info.device if info else (lan.device if lan else Device(id=device_id, name="player"))
     if relay and (companion is None or not companion.token):
         plexamp = device.product.startswith("Plexamp")
