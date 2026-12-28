@@ -12,6 +12,7 @@ from tamp.companion import PlayerError, Relay
 from tamp.demo import DemoLibrary
 from tamp.models import Device
 from tamp.output import ReadOnly, RemoteOutput
+from tamp.player import Player
 from tamp.queue import Queue
 
 PHONE = "phone-1"
@@ -174,20 +175,50 @@ async def test_remote_output_controls_through_the_relay_and_follows_the_session(
     ]
 
 
-async def test_adding_to_a_relayed_players_queue_says_why_it_cant(plex_tv) -> None:
+async def test_adding_before_the_relayed_players_queue_is_found_says_so(plex_tv) -> None:
     out = RemoteOutput(Device(PHONE, "iPhone"), SERVER, DemoLibrary(), relay(plex_tv))
-    with pytest.raises(ReadOnly, match="on another network") as raised:
+    with pytest.raises(ReadOnly, match="hasn't found") as raised:
         await out.add(Queue(), [], play_next=False)
     assert "iPhone" not in str(raised.value)  # ReadOnly text is shown as is: --hide-names holds
 
 
-async def test_volume_isnt_stepped_from_a_guess_over_the_relay(plex_tv) -> None:
+async def test_volume_isnt_stepped_from_a_guess_over_the_relay(plex_tv, monkeypatch) -> None:
     """Nothing says a relayed player's volume, so tamp's 100 is a guess: one step down from it
-    would set a quiet phone to 95."""
-    out = RemoteOutput(Device(PHONE, "iPhone"), SERVER, DemoLibrary(), relay(plex_tv))
-    with pytest.raises(ReadOnly, match="can't see its volume"):
-        await out.set_volume(95)
-    assert plex_tv.requests == []
+    would set a quiet phone to 95. Once tamp has set a level, it steps from that, for a while."""
+    said: list[str] = []
+    player = Player(DemoLibrary(), lambda _s, _q: None, said.append, persist=False)
+    out = RemoteOutput(Device(PHONE, "iPhone"), SERVER, DemoLibrary(), relay(plex_tv), player.changed)
+    player.output = out
+    await player.volume_by(-5)
+    assert plex_tv.requests == [] and "set a level first" in said[0]
+    await player.set_volume(30)
+    await player.volume_by(5)
+    await player.volume_by(5)
+    assert [q["volume"] for _, q, _ in plex_tv.requests] == ["30", "35", "40"]
+    monkeypatch.setattr(out, "VOLUME_KNOWN_S", 0.0)  # long ago: it may have been changed there
+    assert not player.volume_known
+
+
+async def test_the_volume_key_asks_for_a_level_first(monkeypatch) -> None:
+    from tamp.app import TampApp
+    from tamp.ui.menus import Choose
+
+    app = TampApp(demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause(0.3)
+        out = RemoteOutput(Device(PHONE, "iPhone"), None, DemoLibrary(), Relay(PHONE, "tamp", "secret"))
+        sent: list[dict] = []
+        monkeypatch.setattr(out.companion, "set_parameters", lambda **params: sent.append(params))
+        out.on_change = app.player.changed
+        app.player.output = out
+        await pilot.press("plus")
+        await pilot.pause(0.2)
+        assert isinstance(app.screen, Choose) and sent == []
+        await pilot.press("enter")
+        await pilot.pause(0.2)
+        await pilot.press("plus")
+        await pilot.pause(0.2)
+        assert sent == [{"volume": 30}, {"volume": 35}]
 
 
 async def test_jumping_within_what_tamp_handed_over_skips_there(plex_tv) -> None:

@@ -295,9 +295,19 @@ class Player:
     async def seek_by(self, delta_ms: int) -> None:
         await self.seek(self.state.position_ms + delta_ms)
 
-    async def volume_by(self, delta: int) -> None:
+    @property
+    def volume_known(self) -> bool:
+        return getattr(self.output, "volume_known", True)
+
+    async def set_volume(self, volume: int) -> None:
         if self.output:
-            await self._guard(self.output.set_volume(self.state.volume + delta))
+            await self._guard(self.output.set_volume(volume))
+
+    async def volume_by(self, delta: int) -> None:
+        if not self.volume_known:
+            self.on_error("tamp can't see that player's volume: set a level first")
+            return
+        await self.set_volume(self.state.volume + delta)
 
     async def stop(self) -> None:
         if self.output:

@@ -20,6 +20,7 @@ from tamp.errors import describe
 from tamp.library import QUICK_TIMEOUT, Library, with_timeout
 from tamp.models import THIS_DEVICE, Device, Playback, Stream, Track
 from tamp.mpv import Mpv, MpvError
+from tamp.playqueues import QueueFinder
 from tamp.queue import Queue
 
 REMOTE_WINDOW = 100  # tracks handed to a remote player around the current one
@@ -261,6 +262,7 @@ class RemoteOutput:
     POLL_S = 1.0
     HANDOFF_S = 15.0  # how long a player may take to move to a queue tamp handed it
     FAILURES_BEFORE_SAYING = 5  # polls in a row that fail before it's worth a message
+    VOLUME_KNOWN_S = 600.0  # after that long, someone may have changed it on the player
 
     def __init__(
         self,
@@ -292,10 +294,22 @@ class RemoteOutput:
         self._handoff: tuple[str, float] | None = None
         self._loads = 0  # counts load() calls: a queue fetched across one is stale
         self._handed: frozenset[str] = frozenset()  # track ids in the window tamp last handed it
+        self._finder = QueueFinder(self._quick)  # for a player that can't say which queue it's on
+        self._finding: asyncio.Task | None = None
+        self._volume_set_at: float | None = None
 
     @property
     def controllable(self) -> bool:
         return self.companion is not None
+
+    @property
+    def volume_known(self) -> bool:
+        """Nothing says how loud a player on another network is, except tamp having just set it.
+        A step from a guess could blast."""
+        if not isinstance(self.companion, Relay):
+            return True
+        at = self._volume_set_at
+        return at is not None and time.monotonic() - at < self.VOLUME_KNOWN_S
 
     def _require(self):
         if self.companion is None:
@@ -326,13 +340,15 @@ class RemoteOutput:
         timeline = await asyncio.to_thread(self._timeline)
         if timeline is not None:
             self.play_queue_id = timeline.play_queue_id or self.play_queue_id
-            await self._follow_queue(timeline)
+            await self._follow_queue(timeline.play_queue_id, timeline.play_queue_version, timeline.rating_key)
             key = timeline.rating_key
             track = await asyncio.to_thread(self._track, key) if key else None
             state = self._playback(track, timeline.time_ms, timeline.state == "playing", now, timeline.volume)
         else:
             item, player = await asyncio.to_thread(self._session)
             state = self._from_session(item, player, now)
+            if state.track and (self._finding is None or self._finding.done()):
+                self._finding = asyncio.create_task(self._find_queue(state.track.id, now))
         self.state = state
         self.on_change(state)
 
@@ -344,11 +360,10 @@ class RemoteOutput:
         except Exception:
             return None  # gone quiet (asleep, off the Wi-Fi): fall back to the server
 
-    async def _follow_queue(self, timeline: Timeline) -> None:
+    async def _follow_queue(self, pq_id: str, version: int, rating_key: str) -> None:
         """Pick up the player's play queue when it's someone else's: one started on the phone, or
         changed there."""
-        pq_id = timeline.play_queue_id
-        if not self._wants_queue(pq_id, timeline.play_queue_version, timeline.rating_key):
+        if not self._wants_queue(pq_id, version, rating_key):
             return
         loads = self._loads
         queue = await asyncio.to_thread(self._fetch_queue, pq_id)
@@ -356,6 +371,27 @@ class RemoteOutput:
             return  # tamp handed it a queue meanwhile: this one is on its way out
         self.queue = queue
         self.on_queue(queue)
+
+    async def _find_queue(self, rating_key: str, now: float) -> None:
+        """The player can't be asked for its queue: find it on the server. On the side, because
+        a search takes a second or more and what's playing shouldn't wait for it."""
+        handing_over = self._handoff is not None and time.monotonic() < self._handoff[1]
+        if handing_over and rating_key not in self._handed:
+            return  # still on what it played before tamp handed it a queue
+        loads = self._loads
+        try:
+            head = await asyncio.to_thread(self._finder.locate, rating_key, now)
+        except Exception:  # a server that won't say: what's playing still shows
+            head = None
+        if loads != self._loads:
+            return
+        self.play_queue_id = head.id if head else ""  # "" while unsure: nothing's added to a guess
+        if head is None:
+            return
+        try:
+            await self._follow_queue(head.id, head.version, rating_key)
+        except Exception:
+            self._pq_seen = ("", -1)  # fetch it again next time
 
     def _wants_queue(self, pq_id: str, version: int, rating_key: str) -> bool:
         if not pq_id:
@@ -461,7 +497,8 @@ class RemoteOutput:
         companion = self._require()
         if queue.track is None:
             return
-        if isinstance(companion, Relay):  # its queue is unseen: skip within what tamp handed it
+        if isinstance(companion, Relay) and not self.play_queue_id:
+            # its queue isn't found (yet): skip within what tamp handed it
             if queue.track.id not in self._handed:
                 await self.load(queue)
                 return
@@ -481,10 +518,8 @@ class RemoteOutput:
         so one already in the queue is added again. Read with own=0: never taken over."""
         companion = self._require()
         pq_id = self.play_queue_id
-        if isinstance(companion, Relay):  # no timeline through plex.tv: its queue is unknown
-            raise ReadOnly(
-                "That player is on another network: tamp can play something new there, but can't add to its queue"
-            )
+        if isinstance(companion, Relay) and not pq_id:
+            raise ReadOnly("tamp hasn't found that player's queue on your server yet: try again in a moment")
         if not pq_id:
             raise ReadOnly(f"{self.device.name} has nothing queued to add to: play something first")
 
@@ -511,11 +546,11 @@ class RemoteOutput:
 
     async def set_volume(self, volume: int) -> None:
         companion = self._require()
-        if isinstance(companion, Relay):  # nothing says its volume: a step from a guess could blast
-            raise ReadOnly("That player is on another network, where tamp can't see its volume: set it there")
         volume = max(0, min(100, volume))
         await asyncio.to_thread(companion.set_parameters, volume=volume)
+        self._volume_set_at = time.monotonic()
         self.state = replace(self.state, volume=volume)
+        self.on_change(self.state)  # the next step starts from here, not from the last poll
 
     async def set_repeat(self, mode: str) -> None:
         if self.companion is not None:
@@ -528,5 +563,7 @@ class RemoteOutput:
             await asyncio.to_thread(self.companion.command, "stop")
 
     async def close(self) -> None:
+        if self._finding:
+            self._finding.cancel()
         if self._poller:
             self._poller.cancel()

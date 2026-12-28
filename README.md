@@ -136,10 +136,10 @@ Press `o` to choose where music plays. tamp finds players three ways: Plexamp on
 | **Plexamp on Android** | full while the app is running | same network |
 | **Plexamp on a Mac / PC** | full | same network, and *Remote Control* turned on in Plexamp's settings |
 | **Plexamp headless / Caldera** | full | same network |
-| **any of these, on another network** | play, pause, skip, seek, and play something new | the app open on it (Plexamp on an iPhone is while it's playing) |
+| **any of these, on another network** | play, pause, skip, seek, volume, its queue (see it, add to it), and play something new | the app open on it (Plexamp on an iPhone is while it's playing) |
 | **tamp on another computer** | the same, from anywhere | tamp running there |
 
-**Away from the player's network:** tamp sends each command to plex.tv, which hands it to the player over Plex's cloud. This is how Plexamp's own remote control reaches a device away from home. It works wherever both can reach plex.tv: your phone on cellular, an SSH session at work, no VPN or port forwarding. tamp uses it only when it can't reach the player directly, because directly the player answers back with its own queue. Through plex.tv nothing answers back, so what it plays comes from your server (as in follow mode). tamp can't see the player's queue or volume from there, so adding to its queue and changing its volume aren't available, and a jump past the tracks tamp handed it starts a new queue there.
+**Away from the player's network:** tamp sends each command to plex.tv, which hands it to the player over Plex's cloud. This is how Plexamp's own remote control reaches a device away from home. It works wherever both can reach plex.tv: your phone on cellular, an SSH session at work, no VPN or port forwarding. tamp uses it only when it can't reach the player directly, because directly the player answers back with its own queue. Through plex.tv nothing answers back, so what it plays comes from your server (as in follow mode), and so does its queue: Plexamp keeps that on the server, where tamp finds it by the track it's at. Adding to it changes it on the server and tells the player to reload it. The volume isn't written down anywhere, so the first `+` or `-` asks for a level, and later ones step from there.
 
 **Follow mode:** when a player can't be controlled, tamp still shows what it's playing. Every Plex player reports its playback to your server, so tamp reads that and keeps the lyrics in time.
 

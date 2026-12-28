@@ -32,6 +32,7 @@ from tamp.ui.signin import LoadingScreen, PickScreen, PinScreen, SignInScreen, s
 from tamp.ui.updates import Updates
 
 CLI_COMMANDS = {"toggle", "next", "prev", "stop"}
+VOLUME_LEVELS = tuple(range(10, 101, 10))
 
 
 class TampApp(Updates, App):
@@ -442,8 +443,20 @@ class TampApp(Updates, App):
 
     @guarded
     async def action_volume(self, delta: int) -> None:
-        if self.player:
+        if self.player and self.player.volume_known:
             await self.player.volume_by(delta)
+        elif self.player and isinstance(self.screen, (MainScreen, PlayerScreen)):
+            self.ask_volume()
+
+    @work(group="volume", exclusive=True)
+    async def ask_volume(self) -> None:
+        """A player on another network doesn't say how loud it is: pick a level, then + and - step
+        from there."""
+        rows = [Text(f"{level}%", style=fmt.FG) for level in VOLUME_LEVELS]
+        title = f"Volume on {self.device_name}: it can't be read from here, so pick a level"
+        pick = await self.push_screen_wait(Choose(title, rows, VOLUME_LEVELS.index(30)))
+        if pick >= 0 and self.player:
+            await self.player.set_volume(VOLUME_LEVELS[pick])
 
     @guarded
     async def action_seek_to(self, position_ms: int) -> None:
