@@ -11,6 +11,7 @@ from typing import Protocol
 from urllib.parse import quote
 from xml.etree import ElementTree
 
+from plexapi.exceptions import BadRequest, Unauthorized
 from plexapi.playqueue import PlayQueue
 from plexapi.server import PlexServer
 
@@ -50,6 +51,8 @@ class Library(Protocol):
     def add_to_playlist(self, playlist: Playlist, tracks: list[Track]) -> None: ...
     def report(self, track: Track, state: str, position_ms: int) -> None: ...
     def scrobble(self, track: Track) -> None: ...
+    def rescan(self) -> None: ...
+    def scanning(self) -> bool: ...
 
 
 def _int(value: object) -> int | None:
@@ -439,6 +442,20 @@ class PlexLibrary:
 
     def scrobble(self, track: Track) -> None:
         self._obj(track.id).markPlayed()
+
+    # ── the server's own library ──
+    def rescan(self) -> None:
+        """Have the server look for new music in this section's folders (its owner only)."""
+        try:
+            self.section.update()
+        except BadRequest as e:  # Unauthorized (401) is one too
+            if not isinstance(e, Unauthorized) and not str(e).startswith("(403)"):
+                raise
+            raise PermissionError("only the server's owner can rescan the library") from None
+
+    def scanning(self) -> bool:
+        sections = self.server.query("/library/sections")
+        return any(s.get("key") == str(self.section.key) and s.get("refreshing") == "1" for s in sections)
 
 
 def _parse_plex_lyrics(body: str) -> lrc.Lyrics:

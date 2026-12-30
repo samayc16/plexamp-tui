@@ -275,5 +275,11 @@ class DemoLibrary:
     def report(self, track: Track, state: str, position_ms: int) -> None:
         return None
 
+    def rescan(self) -> None:
+        pass
+
+    def scanning(self) -> bool:
+        return False
+
     def scrobble(self, track: Track) -> None:
         return None
